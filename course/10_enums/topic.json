@@ -1,0 +1,26 @@
+{
+  "title": "Enums",
+  "guide": "language",
+  "exercises": [
+    {
+      "name": "enums1",
+      "concept": "variants and match",
+      "fails": "compile:non_exhaustive_match"
+    },
+    {
+      "name": "enums2",
+      "concept": "variants with data",
+      "fails": "compile:unknown_field"
+    },
+    {
+      "name": "enums3",
+      "concept": "is, | and guards",
+      "fails": "compile:typed_hole"
+    },
+    {
+      "name": "enums4",
+      "concept": "matching a pair",
+      "fails": "compile:typed_hole"
+    }
+  ]
+}

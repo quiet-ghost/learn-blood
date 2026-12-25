@@ -1,0 +1,32 @@
+// variables4: Constants
+//
+// `const` names a value that is fixed for the whole program. It is written outside any
+// function, and every function can use it. Unlike `let`, it must have its type written:
+//     const SEATS_PER_TABLE: u64 = 4
+// By convention the name is in capitals, with `_` between words. A named value says what a
+// number means, and there is one place to change it.
+//
+// Your task: a car park charges 2 coins to get in and 3 coins for every hour. Declare these as
+// `ENTRY_FEE` and `HOURLY_RATE`, then use them to fill in `parking_fee`.
+
+namespace variables4
+
+const ENTRY_FEE: u64 = 2
+const HOURLY_RATE: u64 = 3
+
+fn parking_fee(hours: u64) -> u64 {
+    ENTRY_FEE + hours * HOURLY_RATE
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the price list" {
+    assert ENTRY_FEE == 2
+    assert HOURLY_RATE == 3
+}
+
+test "fees add the entry charge to the hours" {
+    assert parking_fee(0) == 2
+    assert parking_fee(1) == 5
+    assert parking_fee(10) == 32
+}

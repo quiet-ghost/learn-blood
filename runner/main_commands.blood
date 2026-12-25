@@ -1,0 +1,245 @@
+// The commands that print and exit.
+namespace learn
+
+// Wider than this, lines get hard to follow.
+priv const REPORT_COLUMNS: u64 = 108
+priv const LESSON_COLUMNS: u64 = 92
+
+// `name`, or the current exercise. None after saying why the name is unknown.
+priv fn pick(c: learn.course.Course, p: learn.progress.Progress, name: Option<str>) -> Option<u64> needs { std.sys.Host } {
+    let .Some(wanted) = name else { return .Some(learn.watch.current_index(c, p)) }
+    let found = c.index_of(wanted)
+    if found.is_none() {
+        let names: Vec<str> = []
+        for i in 0..c.exercises.len() { names.push(c.exercises[i].name.clone()) }
+        warn(learn.args.suggestion("There is no exercise called `$wanted`.", wanted, names))
+    }
+    found
+}
+
+priv fn terminal_width(most: u64) -> u64 needs { std.sys.Host } {
+    let size = learn.term.size()
+    std.num.min(size.cols, most)
+}
+
+priv fn say_rows(rows: Vec<str>) needs { std.sys.Host } {
+    for row in rows { say(row) }
+}
+
+// What `run` prints when its output isn't a terminal: scripts read this.
+priv fn plain_result(
+    c: learn.course.Course,
+    i: u64,
+    o: learn.outcome.Outcome,
+    why: Option<learn.explain.Explanation>,
+    learned: Option<str>,
+) needs { std.sys.Host } {
+    if !o.text.is_empty() {
+        say(o.text)
+        say("")
+    }
+    if why is .Some(found) {
+        say(learn.watch.meaning_heading(found))
+        say(found.short)
+        say("")
+    }
+    say(learn.watch.verdict(o.kind, o.code, o.passed, o.total))
+    if !(o.kind is .Passed) {
+        say(c.open_path(i))
+        say(learn.watch.lesson_line(learn.watch.lesson_parts(c, i)))
+        return
+    }
+    if learned is .Some(text) {
+        say("")
+        say("What you just learned")
+        say(text)
+    }
+    say("Compare with ${c.solution_path(i)}")
+}
+
+priv fn cmd_run(c: learn.course.Course, name: Option<str>) -> u8 needs { std.sys.Host } fails { learn.course.Error } {
+    let p = learn.progress.open(c)
+    let .Some(i) = pick(c, p, name) else { return 2 }
+    let style = out_style()
+    let terminal = std.sys.Stdio.is_tty(1)
+    let snap = learn.workdir.snapshot(c, i)
+    if !snap.is_complete() {
+        let missing: str = c.exercises[i].name.clone()
+        warn("A file of $missing is missing. Put it back with: ./learn-blood reset $missing")
+        return 1
+    }
+    let watcher: std.sys.SignalWatcher = try {
+        learn.term.watch_stop_signals()?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            warn("Cannot watch for Ctrl-C: ${kind.message()}.")
+            return 1
+        },
+    }
+    defer learn.term.drop_watcher(move watcher)
+    let checked = check_or_stop(c, i, snap, watcher)?
+    let o: learn.outcome.Outcome = match move checked {
+        .Done(result) => result,
+        .Stopped(code) => return code,
+    }
+    let why = learn.explain.find(c, i, o)
+    let learned: Option<str> = if o.kind is .Passed { c.learned(i) } else { .None }
+    let width = terminal_width(REPORT_COLUMNS)
+    if terminal {
+        say_rows(learn.watch.report(c, i, o, why, learned, style, width))
+    } else {
+        plain_result(c, i, o, why, learned)
+    }
+    learn.watch.record(mut p, c.exercises[i].name, o.kind)?
+    if !(o.kind is .Passed) { return 1 }
+    let following = p.next_pending(c, i)
+    if following is .Some(j) { p.go_to(c.exercises[j].name)? }
+    if terminal {
+        say("")
+        say_rows(learn.watch.report_next(c, p, i, style, width))
+    } else if following is .Some(k) {
+        say("Next exercise:")
+        say(c.open_path(k))
+    } else {
+        say("You solved every exercise. Well done!")
+    }
+    0
+}
+
+priv fn cmd_hint(c: learn.course.Course, name: Option<str>) -> u8 needs { std.sys.Host } fails { learn.course.Error } {
+    let p = learn.progress.open(c)
+    let .Some(i) = pick(c, p, name) else { return 2 }
+    let text: str = c.hint(i)?.trim()
+    if std.sys.Stdio.is_tty(1) {
+        say_rows(learn.watch.hint_report(text, out_style(), terminal_width(REPORT_COLUMNS)))
+    } else {
+        say(text)
+    }
+    0
+}
+
+priv fn cmd_lesson(c: learn.course.Course, name: Option<str>) -> u8 needs { std.sys.Host } fails { learn.course.Error } {
+    let p = learn.progress.open(c)
+    let .Some(i) = pick(c, p, name) else { return 2 }
+    let lesson = c.lesson(i)?
+    let parts: Vec<learn.reader.Part> = [learn.reader.Part.Prose(lesson)]
+    if std.sys.Stdio.is_tty(1) {
+        let style = out_style()
+        for line in learn.reader.rendered(parts, terminal_width(LESSON_COLUMNS), style) {
+            say(learn.ui.paint(line, style))
+        }
+    } else {
+        let size = learn.term.size()
+        say_rows(learn.reader.plain_rows(parts, size.cols))
+    }
+    0
+}
+
+priv fn cmd_reset(c: learn.course.Course, name: str) -> u8 needs { std.sys.Host } fails { learn.course.Error } {
+    let p = learn.progress.open(c)
+    let .Some(i) = pick(c, p, .Some(name.clone())) else { return 2 }
+    learn.workdir.reset(c, i)?
+    p.set_done(c.exercises[i].name, false)?
+    say("Put back the starter files in ${c.work_dir(i)}")
+    0
+}
+
+priv fn cmd_check_all(c: learn.course.Course) -> u8 needs { std.sys.Host } fails { learn.course.Error } {
+    let p = learn.progress.open(c)
+    let style = out_style()
+    let terminal = std.sys.Stdio.is_tty(1)
+    let total = c.exercises.len()
+    let failing: Vec<str> = []
+    let unchecked: Vec<str> = []
+    let watcher: std.sys.SignalWatcher = try {
+        learn.term.watch_stop_signals()?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            warn("Cannot watch for Ctrl-C: ${kind.message()}.")
+            return 1
+        },
+    }
+    defer learn.term.drop_watcher(move watcher)
+    for i in 0..total {
+        let name: str = c.exercises[i].name.clone()
+        let snap = learn.workdir.snapshot(c, i)
+        let mark: learn.watch.Mark = .Fail
+        if snap.is_complete() {
+            let checked = check_or_stop(c, i, snap, watcher)?
+            let o: learn.outcome.Outcome = match move checked {
+                .Done(result) => result,
+                .Stopped(code) => {
+                    warn("Stopped after $i of $total. Finished checks are saved.")
+                    return code
+                },
+            }
+            // Nothing was learned about the exercise, so progress stays as it is.
+            if o.kind is .ToolFailed {
+                warn(o.text)
+                return 1
+            }
+            mark = learn.watch.mark_of(o.kind)
+        }
+        if !(mark is .Skip) { p.set_done(name, mark is .Pass)? }
+        let number = i + 1
+        if terminal {
+            say(learn.watch.check_row(number, total, mark, name, style))
+        } else {
+            let word: str = match mark {
+                .Pass => "ok  ",
+                .Fail => "fail",
+                .Skip => "skip",
+            }
+            say("[$number/$total] $word $name")
+        }
+        if mark is .Fail { failing.push(name) } else if mark is .Skip { unchecked.push(name) }
+    }
+    let passing = total - failing.len() - unchecked.len()
+    say("")
+    say("$passing of $total pass.")
+    let current = learn.watch.current_index(c, p)
+    if p.is_done(c.exercises[current].name) {
+        if p.next_pending(c, current) is .Some(j) { p.go_to(c.exercises[j].name)? }
+    }
+    if failing.is_empty() && unchecked.is_empty() { return 0 }
+    if !failing.is_empty() {
+        let list = std.text.join(failing, ", ")
+        say_summary("Not passing: $list", terminal, style)
+    }
+    if !unchecked.is_empty() {
+        let list = std.text.join(unchecked, ", ")
+        say_summary("Not checked: $list (a package could not be downloaded)", terminal, style)
+    }
+    1
+}
+
+priv fn say_summary(text: str, terminal: bool, style: learn.style.Style) needs { std.sys.Host } {
+    if terminal {
+        say_rows(learn.watch.text_report(text, style, terminal_width(REPORT_COLUMNS)))
+    } else {
+        say(text)
+    }
+}
+
+priv fn cmd_verify(c: learn.course.Course, names: Vec<str>, clean: bool) -> u8 needs { std.sys.Host } {
+    let known: Vec<str> = []
+    for i in 0..c.exercises.len() { known.push(c.exercises[i].name.clone()) }
+    for i in 0..c.topics.len() { known.push(c.topics[i].dir.clone()) }
+    for name in names {
+        if !is_known(c, name) {
+            warn(learn.args.suggestion("There is no exercise or topic called `$name`.", name, known))
+            return 2
+        }
+    }
+    learn.verify.verify(c, names, clean)
+}
+
+// A topic can be named by its folder, with or without the path above it.
+priv fn is_known(c: learn.course.Course, name: str) -> bool {
+    if c.index_of(name).is_some() { return true }
+    for i in 0..c.topics.len() {
+        let dir: str = c.topics[i].dir.clone()
+        if dir == name || dir.ends_with("/$name") { return true }
+    }
+    false
+}

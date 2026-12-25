@@ -1,0 +1,28 @@
+// strings1: Values inside text
+//
+// Inside double quotes, `$name` is replaced by that value, so a sentence is written much as it
+// reads. The name goes on as long as there are letters, digits or `_`, so a letter written
+// straight after it becomes part of the name.
+// `${...}` marks where it ends, and can hold any expression:
+//     let day = 2
+//     "${day}nd"               gives "2nd"
+//     "${day * 24} hours"      gives "48 hours"
+// Without braces, `"$day * 24"` is only `$day`, followed by the text ` * 24`.
+//
+// Your task: a market stall prints a line for every sale, with prices in pence, such as
+// `3 x 40p = 120p`. Get `sale_line` to print it for any count and price.
+
+namespace strings1
+
+fn sale_line(count: u64, price: u64) -> str {
+    "$count x ${price}p = ${count * price}p"
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the line shows the sale and its total" {
+    assert sale_line(3, 40) == "3 x 40p = 120p"
+    assert sale_line(1, 5) == "1 x 5p = 5p"
+    assert sale_line(12, 15) == "12 x 15p = 180p"
+    assert sale_line(0, 99) == "0 x 99p = 0p"
+}

@@ -1,0 +1,59 @@
+// traits2: Your trait as a bound
+//
+// A generic function can't call just anything on a `T`. Bound `T` with your own trait, and the
+// function may use what the trait lists. One function then serves every type that implements
+// it, including types written later:
+//     fn total_area<T: Area>(shapes: Vec<T>) -> u64 { .. }
+// Calling it with a type that has no `impl Area` is refused, at the call.
+//
+// Your task: a market stall sells cheese by weight and jars one by one. `basket_total` should
+// add up a basket of either. Get it accepted, and give every kind of goods what it needs. A
+// cheese costs its weight in grams times the price per 100 g, divided by 100.
+
+namespace traits2
+
+trait Priced {
+    fn price(goods: Self) -> u64;
+}
+
+@derive(Copy)
+struct Cheese {
+    grams: u64
+    cents_per_100g: u64
+}
+
+@derive(Copy)
+struct Jar {
+    cents: u64
+}
+
+impl Priced for Jar {
+    fn price(jar: Jar) -> u64 { jar.cents }
+}
+
+fn basket_total<T>(basket: Vec<T>) -> u64 {
+    let total: u64 = 0
+    for goods in basket {
+        total += goods.price()
+    }
+    total
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a basket of jars" {
+    let jars: Vec<Jar> = [Jar { cents: 350 }, Jar { cents: 425 }]
+    assert basket_total(jars) == 775
+}
+
+test "a basket of cheese" {
+    let brie = Cheese { grams: 250, cents_per_100g: 200 }
+    let feta = Cheese { grams: 150, cents_per_100g: 180 }
+    let cheeses: Vec<Cheese> = [brie, feta]
+    assert basket_total(cheeses) == 770
+}
+
+test "an empty basket" {
+    let nothing: Vec<Jar> = []
+    assert basket_total(nothing) == 0
+}

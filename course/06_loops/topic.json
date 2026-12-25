@@ -1,0 +1,26 @@
+{
+  "title": "Loops",
+  "guide": "language",
+  "exercises": [
+    {
+      "name": "loops1",
+      "concept": "for over a range",
+      "fails": "test"
+    },
+    {
+      "name": "loops2",
+      "concept": "while, break, continue",
+      "fails": "test"
+    },
+    {
+      "name": "loops3",
+      "concept": "loop with state",
+      "fails": "compile:loop_arity_mismatch"
+    },
+    {
+      "name": "loops4",
+      "concept": "writing a stateful loop",
+      "fails": "compile:typed_hole"
+    }
+  ]
+}

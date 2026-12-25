@@ -1,0 +1,32 @@
+// loops4: Writing a loop with state
+//
+// Two operators take a whole number apart:
+//     725 % 10     is 5: the remainder, which is the last digit
+//     725 / 10     is 72: every digit but the last
+// A `loop` suits work like this: it carries a few values along and gives back the answer.
+//
+// Your task: a post office checks a parcel number by adding up its digits. For 4096 that is
+// 4 + 0 + 9 + 6 = 19. Replace the hole so that `digit_sum` does this with a `loop`. Decide
+// what the loop has to carry from one round to the next, and when it can stop.
+
+namespace loops4
+
+fn digit_sum(number: u64) -> u64 {
+    loop (rest: u64 = number, sum: u64 = 0) {
+        if rest == 0 {
+            break sum
+        }
+        continue(rest / 10, sum + rest % 10)
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the digits added up" {
+    assert digit_sum(4096) == 19
+    assert digit_sum(7) == 7
+    assert digit_sum(0) == 0
+    assert digit_sum(1000000) == 1
+    assert digit_sum(999999) == 54
+    assert digit_sum(18446744073709551615) == 87
+}

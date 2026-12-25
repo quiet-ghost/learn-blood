@@ -1,0 +1,41 @@
+// strings3: Tidying text
+//
+// Text from people and files is rarely tidy, and a stray space is enough to make two names
+// differ. Some things a `str` can do:
+//     "  tea \n".trim()              "tea": no spaces or line ends at either end
+//     "a-b-c".replace("-", " ")      "a b c": every "-" replaced
+//     "cinnamon".contains("amon")    true
+//     "red,green".split(",")         the pieces "red" and "green", for a `for` to walk:
+//         for colour in "red,green".split(",") { ... }
+// None of them changes the original: each gives you something new. Calls can be chained, as in
+// `line.trim().replace("-", " ")`.
+//
+// Your task: a music player reads titles from a messy file. Fill both holes. `tidy` removes
+// the spaces around a title and turns every `_` into a space. `count_live` counts the titles
+// in a `;`-separated list that contain "(live)".
+
+namespace strings3
+
+fn tidy(title: str) -> str {
+    ?1: str
+}
+
+fn count_live(playlist: str) -> u64 {
+    ?2: u64
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "titles come out clean" {
+    assert tidy("  Blue_Train ") == "Blue Train"
+    assert tidy("So_What_(live)\n") == "So What (live)"
+    assert tidy("Naima") == "Naima"
+    assert tidy("   ") == ""
+}
+
+test "live recordings are counted" {
+    assert count_live("Naima;So What (live);Blue Train (live)") == 2
+    assert count_live("Naima (live)") == 1
+    assert count_live("Olive Tree;Deliver Me") == 0
+    assert count_live("") == 0
+}

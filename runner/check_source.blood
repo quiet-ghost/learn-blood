@@ -1,0 +1,210 @@
+/// Reading the learner's source as code: without its comments, and against the rules a
+/// test can't check.
+namespace learn.check
+
+/// Stands between tokens; no source holds it.
+priv const TOKEN_MARK: str = "\x01"
+
+/// The text with `//` comments overwritten by spaces, so offsets stay the same. Slashes
+/// inside a string are part of the string.
+pub fn blank_comments(text: str) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        if text.matches_at(at, "//") {
+            let end = text.find_from("\n", at) ?? text.len()
+            out.push(text[from..at])
+            for _ in at..end { out.push(" ") }
+            from = end
+            at = end
+        } else {
+            at = after_token(text, at)
+        }
+    }
+    out.push(text[from..])
+    out
+}
+
+/// The end of the string or character that starts at `at`, else the next byte.
+priv fn after_token(text: str, at: u64) -> u64 {
+    let c = text.byte(at)
+    if c == '"' { return after_string(text, at) }
+    if c == '\'' { return after_char(text, at) }
+    if c == 'r' && (at == 0 || !is_name_byte(text.byte(at - 1))) {
+        if after_raw(text, at) is .Some(end) { return end }
+    }
+    at + 1
+}
+
+priv fn is_name_byte(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+priv fn after_string(text: str, at: u64) -> u64 {
+    if text.matches_at(at, "\"\"\"") {
+        let close = text.find_from("\"\"\"", at + 3) ?? text.len()
+        return std.num.min<u64>(close + 3, text.len())
+    }
+    // A byte string has no holes.
+    let holes = at == 0 || text.byte(at - 1) != 'b'
+    let i = at + 1
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '"' { return i + 1 }
+        if c == '\\' || text.matches_at(i, "$$$$") {
+            i += 2
+        } else if holes && text.matches_at(i, "$${") {
+            i = after_hole(text, i + 2)
+        } else {
+            i += 1
+        }
+    }
+    text.len()
+}
+
+/// The end of a `${...}` hole, which may hold braces and strings of its own.
+priv fn after_hole(text: str, from: u64) -> u64 {
+    let depth: u64 = 0
+    let i = from
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '}' {
+            if depth == 0 { return i + 1 }
+            depth -= 1
+        } else if c == '{' {
+            depth += 1
+        }
+        i = after_token(text, i)
+    }
+    text.len()
+}
+
+/// A character holds a quote as often as anything else, as in `'"'`.
+priv fn after_char(text: str, at: u64) -> u64 {
+    let escaped = at + 1 < text.len() && text.byte(at + 1) == '\\'
+    let close = if escaped { at + 3 } else { at + 2 }
+    if close < text.len() && text.byte(close) == '\'' { return close + 1 }
+    at + 1
+}
+
+/// The end of `r"..."` or `r#"..."#`; `.None` if the `r` at `at` opens neither.
+priv fn after_raw(text: str, at: u64) -> Option<u64> {
+    let close: str = "\""
+    let open = at + 1
+    while open < text.len() && text.byte(open) == '#' {
+        close.push("#")
+        open += 1
+    }
+    if open >= text.len() || text.byte(open) != '"' { return .None }
+    let found = text.find_from(close, open + 1) ?? text.len()
+    .Some(std.num.min<u64>(found + close.len(), text.len()))
+}
+
+/// The first rule the learner's files break, as the words to show.
+pub fn broken_rule(files: Vec<learn.workdir.File>, rules: Vec<learn.course.Rule>) -> Option<str> {
+    let code: Vec<str> = []
+    for file in files {
+        if file.learner && file.name.ends_with(".blood") {
+            code.push(marked(file.text))
+        }
+    }
+    for rule in rules {
+        let missing = rule.must != "" && !any_holds(code, marked(rule.must))
+        let present = rule.must_not != "" && any_holds(code, marked(rule.must_not))
+        if missing || present { return .Some(rule.say.clone()) }
+    }
+    .None
+}
+
+/// The words, numbers, strings and punctuation of a piece of Blood, without its comments.
+pub fn tokens(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    push_tokens(blank_comments(text), mut out)
+    out
+}
+
+/// The tokens with a mark on both sides of each, so that spacing doesn't matter and
+/// `contains` only finds whole ones.
+priv fn marked(text: str) -> str {
+    let all = tokens(text)
+    "$TOKEN_MARK${std.text.join(all, TOKEN_MARK)}$TOKEN_MARK"
+}
+
+priv fn push_tokens(code: str, mut out: Vec<str>) {
+    let at: u64 = 0
+    while at < code.len() {
+        let c = code.byte(at)
+        if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+            at += 1
+            continue
+        }
+        let end = after_token(code, at)
+        if c == '"' {
+            push_string(code, at, end, mut out)
+        } else {
+            // One byte on means it is neither a character nor a raw string.
+            if end == at + 1 {
+                end = if is_word_byte(c) { after_word(code, at) } else { after_mark(code, at) }
+            }
+            out.push(code[at..end].clone())
+        }
+        at = end
+    }
+}
+
+/// A string is one token, except that what is in its holes is code like any other.
+priv fn push_string(code: str, at: u64, end: u64, mut out: Vec<str>) {
+    // A byte string has no holes.
+    let holes = at == 0 || code.byte(at - 1) != 'b'
+    let from = at
+    let i = at + 1
+    while holes && i < end {
+        if code.byte(i) == '\\' || code.matches_at(i, "$$$$") {
+            i += 2
+        } else if code.matches_at(i, "$${") {
+            let close = after_hole(code, i + 2)
+            if close <= end && code.byte(close - 1) == '}' {
+                out.push(code[from..i + 2].clone())
+                let inside: str = code[i + 2..close - 1].clone()
+                push_tokens(blank_comments(inside), mut out)
+                from = close - 1
+            }
+            i = close
+        } else {
+            i += 1
+        }
+    }
+    out.push(code[from..end].clone())
+}
+
+/// Bytes past ASCII stay together, so a character is never cut in two.
+priv fn is_word_byte(c: u8) -> bool {
+    is_name_byte(c) || c >= 128
+}
+
+priv fn after_word(code: str, at: u64) -> u64 {
+    let end = at
+    while end < code.len() && is_word_byte(code.byte(end)) { end += 1 }
+    end
+}
+
+/// `<<` and `>>` stay apart, so that `Vec<u8>` is found inside `Vec<Vec<u8>>`.
+priv fn after_mark(code: str, at: u64) -> u64 {
+    // Longest first.
+    let long: Vec<str> = [
+        "..=", "...", "..", "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "+=", "-=",
+        "*=", "/=", "%=", "&=", "|=", "^=",
+    ]
+    for mark in long {
+        if code.matches_at(at, mark) { return at + mark.len() }
+    }
+    at + 1
+}
+
+priv fn any_holds(texts: Vec<str>, needle: str) -> bool {
+    for text in texts {
+        if text.contains(needle) { return true }
+    }
+    false
+}

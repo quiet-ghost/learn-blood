@@ -1,0 +1,105 @@
+// capstone4: A message format
+//
+// Two machines send each other messages as bytes. One message is one frame:
+//     kind      1 byte
+//     length    2 bytes, the size of the payload, the big end first
+//     payload   `length` bytes
+//     check     1 byte, the sum of every byte before it, wrapped to a `u8`
+// So kind 2 with the payload "Hi" is the bytes 2, 0, 2, 72, 105, 181.
+// The length says where the payload ends, and the check byte lets the reader notice damage
+// picked up on the way, rather than act on a wrong message.
+//
+// `encode` states a contract: what it `requires` of the caller and `ensures` in return.
+// The last test is a property: it makes up many messages, checks that each survives the trip,
+// then damages one byte and checks that `decode` notices.
+//
+// Your task: write the three functions marked TODO. Each test is named after the TODO it
+// checks.
+
+namespace capstone4
+
+/// One message between two machines.
+@derive(Eq, Show)
+struct Message {
+    kind: u8
+    payload: Vec<u8>
+}
+
+@derive(Copy, Eq, Show)
+enum BadFrame {
+    TooShort,
+    WrongLength,
+    Corrupt,
+}
+
+// TODO 1: all the bytes added together, keeping only what fits in a `u8`.
+fn checksum(data: [u8]) -> u8 {
+    0
+}
+
+// TODO 2: build the frame for a message.
+fn encode(kind: u8, payload: [u8]) -> Vec<u8>
+    requires payload.len() <= 65535
+    ensures { frame => frame.len() == payload.len() + 4 }
+{
+    Vec.filled<u8>(payload.len() + 4, 0)
+}
+
+// TODO 3: read a frame back. Fail with `TooShort` when it has fewer than 4 bytes, with
+// `WrongLength` when the length written in it does not match its size, and with
+// `Corrupt` when the check byte is wrong.
+fn decode(frame: [u8]) -> Message fails { BadFrame } {
+    fail .TooShort
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+priv fn problem_with(frame: [u8]) -> Option<BadFrame> {
+    try {
+        let _ = decode(frame)?
+        .None
+    } catch {
+        problem => .Some(problem)
+    }
+}
+
+test "TODO 1: the check byte is the sum, wrapped" {
+    assert checksum(b"") == 0
+    assert checksum([1, 2, 3]) == 6
+    assert checksum([200, 100]) == 44
+}
+
+test "TODO 2: the bytes of a frame" {
+    assert encode(2, b"Hi") == [2, 0, 2, 72, 105, 181]
+    assert encode(9, b"") == [9, 0, 0, 9]
+    let long = encode(1, Vec.filled<u8>(300, 7))
+    assert long.len() == 304
+    assert long[1] == 1
+    assert long[2] == 44
+}
+
+test "TODO 3: a frame is read back" {
+    assert decode([2, 0, 2, 72, 105, 181])? == Message { kind: 2, payload: [72, 105] }
+}
+
+test "TODO 3: damaged frames are refused" {
+    assert problem_with([]) == .Some(.TooShort)
+    assert problem_with([9, 0, 9]) == .Some(.TooShort)
+    assert problem_with([2, 0, 3, 72, 105, 181]) == .Some(.WrongLength)
+    assert problem_with([2, 0, 2, 72, 105, 180]) == .Some(.Corrupt)
+}
+
+test "whole program: any message survives, damage is noticed" {
+    verify.property(seed: 11, trials: 200) { mut t =>
+        let kind = t.draw<u8>()
+        let payload = t.bytes(40)
+        let frame = encode(kind, payload)
+        let came_back = match try decode(frame) {
+            .Ok(message) => message.kind == kind && message.payload == payload,
+            .Err(_) => false,
+        }
+        let at = t.pick(frame.len())
+        frame[at] ^= 1
+        came_back && problem_with(frame) is .Some(_)
+    }
+}

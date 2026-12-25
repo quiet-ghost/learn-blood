@@ -1,0 +1,160 @@
+/// What to show for a test that did not pass.
+namespace learn.outcome
+
+/// How a property test that found a counterexample words its failed assert.
+priv const VIOLATED: str = "expected proved or sampled, got violated "
+
+priv fn failure_of(title: str, seen: Observation, context: Context) -> Failure {
+    if seen.stop == "Timeout" {
+        let text = "$title did not finish in time, so Blood stopped it.\nA loop may never end: check that every loop moves towards its exit."
+        return Failure { kind: .Timeout, code: "", key: "timeout", text }
+    }
+    let lines = seen.detail.lines()
+    for i in 0..lines.len() {
+        if lines[i].starts_with("blood trap: ") {
+            let rest: str = lines[i][12..].clone()
+            let failure = trapped(title, rest, lines, context)
+            if blame_in(seen, context) is .Some(blamed) { failure.text.push("\n$blamed") }
+            return failure
+        }
+        if lines[i].starts_with("blood failure: ") {
+            return failed(title, lines[i], lines, i, context)
+        }
+    }
+    if seen.stop == "Crash" { return crashed(title, seen.detail, lines, context) }
+    plain_failure(title, seen, lines, context)
+}
+
+/// The VM engine says what happened without the `blood trap:` or `blood failure:` prefix.
+priv fn plain_failure(title: str, seen: Observation, lines: Vec<str>, context: Context) -> Failure {
+    let detail: str = seen.detail.trim_view().to_owned()
+    if detail.starts_with("deadlock: ") {
+        let text = "$title failed: deadlock\nEvery task is waiting and none can wake another."
+        return Failure { kind: .Test, code: "", key: "deadlock", text }
+    }
+    // All the VM says about a failure that reached the end of a test.
+    if detail == "test returned an error" {
+        let text = "$title failed: a failure reached the end of the test."
+        return Failure { kind: .Test, code: "", key: "uncaught_failure", text }
+    }
+    if detail == "assertion_failed" || detail.starts_with("assertion_failed: ") {
+        return vm_assert(title, detail, context)
+    }
+    let code = code_word(detail)
+    if trap_meaning(code) != "" && is_bare_trap(detail, code) {
+        return trapped(title, detail, lines, context)
+    }
+    let cleaned = drop_hashes(rewrite_paths(detail, context))
+    let stop: str = if seen.stop == "Failed" { "" } else { " (${seen.stop})" }
+    Failure { kind: .Test, code: "", key: "", text: "$title failed$stop.\n$cleaned" }
+}
+
+priv fn is_bare_trap(detail: str, code: str) -> bool {
+    detail == code || detail.starts_with("$code: ") || detail.starts_with("$code in ")
+}
+
+/// `assertion_failed: VALUES`, with ` at FILE:LINE` after the first line if Blood knows it.
+priv fn vm_assert(title: str, detail: str, context: Context) -> Failure {
+    let values: Vec<str> = []
+    let location: str = ""
+    let all = detail.split("\n")
+    for i in 0..all.len() {
+        let line: str = all[i].clone()
+        if i == 0 {
+            let said: str = if line.starts_with("assertion_failed: ") { line[18..].clone() } else { "" }
+            line = said
+            if last_find(line, " at ") is .Some(at) {
+                let tail: str = line[at + 4..].clone()
+                if is_position(tail) {
+                    location = tail
+                    let before: str = line[0..at].clone()
+                    line = before
+                }
+            }
+        }
+        values.push(line)
+    }
+    assert_failed(title, location, values, context)
+}
+
+/// `first` is `lines[at]`; an assert's values are on the lines after it.
+priv fn failed(title: str, first: str, lines: Vec<str>, at: u64, context: Context) -> Failure {
+    if first.starts_with("blood failure: assert failed") {
+        let location: str = ""
+        if last_find(first, " (") is .Some(open) && first.ends_with(")") {
+            let inner: str = first[open + 2..first.len() - 1].clone()
+            location = inner
+        }
+        let values: Vec<str> = []
+        for i in at + 1..lines.len() {
+            if lines[i] == "backtrace:" { break }
+            values.push(lines[i].clone())
+        }
+        return assert_failed(title, location, values, context)
+    }
+    if (try first.find(" returned error ")).ok() is .Some(found) {
+        let rest: str = first[found + 16..].clone()
+        let end = rest.find(" (tag ") ?? rest.len()
+        let error: str = rest[0..end].clone()
+        let text = "$title failed: a failure reached the end of the test.\n  failure: ${drop_hashes(error)} (passed up by `?` or `fail`)"
+        return Failure { kind: .Test, code: "", key: "uncaught_failure", text }
+    }
+    let said: str = first[15..].clone()
+    let cleaned = drop_hashes(rewrite_paths(said, context))
+    Failure { kind: .Test, code: "", key: "", text: "$title failed: $cleaned" }
+}
+
+/// `location` is "" when Blood gave none.
+priv fn assert_failed(title: str, location: str, values: Vec<str>, context: Context) -> Failure {
+    let broken = std.text.join(values, "\n").starts_with(VIOLATED)
+    let key: str = if broken { "property_failed" } else { "assert_failed" }
+    if property_failure(title, values) is .Some(text) {
+        return Failure { kind: .Test, code: "", key, text }
+    }
+    let text = "$title failed: an assert was false."
+    if location != "" {
+        let found = place(location, context)
+        if found != "" { text.push("\n$found") }
+    }
+    // `fail_msg` writes a sentence, not two values.
+    let label: str = if source_line(location, context).contains("fail_msg(") { "message" } else { "values" }
+    text.push(labelled(label, values))
+    Failure { kind: .Test, code: "", key, text }
+}
+
+/// On the label's line when it is one line, else indented below it.
+priv fn labelled(label: str, values: Vec<str>) -> str {
+    let all: str = std.text.join(values, "\n")
+    let said: str = all.trim_end_view().to_owned()
+    if said == "" { return "" }
+    let lines = head_lines(said).split("\n")
+    if lines.len() == 1 { return "\n  $label: $said" }
+    let out = "\n  $label:"
+    for line in lines {
+        out.push("\n")
+        if line != "" { out.push("    ${line}") }
+    }
+    out
+}
+
+/// `verify`'s report of a broken property, cut to the trial and the input that broke it.
+/// `.None` for any other text.
+priv fn property_failure(title: str, values: Vec<str>) -> Option<str> {
+    let all: str = std.text.join(values, "\n")
+    if !all.starts_with(VIOLATED) { return .None }
+    let .Some(found) = (try all.find(" failed at trial ")).ok() else { return .None }
+    let rest: str = all[found + 17..].clone()
+    let .Some(draws_at) = (try rest.find(": draws ")).ok() else { return .None }
+    let .Some(draws_end) = (try rest.find_from("]", draws_at)).ok() else { return .None }
+    let trial: str = rest[0..draws_at].clone()
+    // " (3 rejected)" may follow the count.
+    let count_end = trial.find(" (") ?? trial.len()
+    let out = "$title failed: the property failed at trial ${trial[0..count_end]}"
+    if (try rest.find("; trace: ")).ok() is .Some(at) {
+        let .Some(end) = (try rest.find_from("; seed ", at)).ok() else { return .None }
+        out.push("\n  trace: ${rest[at + 9..end]}")
+    } else {
+        out.push("\n  draws: ${rest[draws_at + 8..draws_end + 1]}")
+    }
+    .Some(out)
+}

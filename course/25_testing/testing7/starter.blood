@@ -1,0 +1,97 @@
+// testing7: Checking every state
+//
+// Some bugs only show after a certain sequence of steps. A model checker tries them all. You
+// describe a small machine as a `verify.Model`:
+//     init      puts the starting states in `out`
+//     actions   puts the things one could try in `out`
+//     step      gives the next state, or `.None` when the action is not allowed there
+//     check     adds a `FailureId` to `broken` when a state breaks a rule
+// The checker then visits every state that can be reached, and reports the presses that lead
+// to a broken one. Here the model is below the tests line, and its `step` calls `after`.
+//
+// Your task: this lift can be driven into a state it must never be in. Read the steps in the
+// report and correct the rules in `after`. The lift must still do its job.
+
+namespace testing7
+
+@derive(Copy, Eq, Hash, Show)
+struct Lift {
+    doors_open: bool,
+    moving: bool,
+}
+
+@derive(Copy, Eq, Show)
+enum Press {
+    Open,
+    Close,
+    Go,
+    Stop,
+}
+
+// The state after a button press, or `.None` when the lift ignores that button.
+fn after(lift: Lift, press: Press) -> Option<Lift> {
+    match press {
+        .Open => {
+            if lift.moving || lift.doors_open { return .None }
+            .Some(Lift { doors_open: true, moving: false })
+        }
+        .Close => {
+            if !lift.doors_open { return .None }
+            .Some(Lift { doors_open: false, moving: lift.moving })
+        }
+        .Go => {
+            if lift.moving { return .None }
+            .Some(Lift { doors_open: lift.doors_open, moving: true })
+        }
+        .Stop => {
+            if !lift.moving { return .None }
+            .Some(Lift { doors_open: lift.doors_open, moving: false })
+        }
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+@derive(Copy)
+struct LiftModel {}
+
+impl verify.Model<Lift, Press> for LiftModel {
+    fn init(_m: Self, mut out: Vec<Lift>) {
+        out.push(Lift { doors_open: false, moving: false })
+    }
+    fn actions(_m: Self, _s: Lift, mut out: Vec<Press>) {
+        out.push(.Open)
+        out.push(.Close)
+        out.push(.Go)
+        out.push(.Stop)
+    }
+    fn step(_m: Self, s: Lift, a: Press) -> Option<Lift> {
+        after(s, a)
+    }
+    fn check(_m: Self, s: Lift, mut broken: Vec<verify.FailureId>) {
+        if s.moving && s.doors_open {
+            broken.push(verify.FailureId.invariant("doors", .Custom("moving with doors open")))
+        }
+    }
+}
+
+test "the lift never moves with its doors open" {
+    let checker = verify.spec<LiftModel, Lift, Press>(LiftModel {})
+    // `deadlock: true` also reports a state that no button leads out of.
+    let explored = checker.try_explore(.{ name: "lift", deadlock: true })
+    // When a rule is broken, fail with the presses that led there.
+    if explored.verdict is .Violated { detail, witness: .Trace { steps, .. }, .. } {
+        std.test.fail_msg("$detail: $steps")
+    }
+    explored.verdict.assert_proved()
+}
+
+test "the lift still does its job" {
+    let parked = Lift { doors_open: false, moving: false }
+    let open = Lift { doors_open: true, moving: false }
+    let moving = Lift { doors_open: false, moving: true }
+    assert after(parked, .Open) == .Some(open)
+    assert after(open, .Close) == .Some(parked)
+    assert after(parked, .Go) == .Some(moving)
+    assert after(moving, .Stop) == .Some(parked)
+}

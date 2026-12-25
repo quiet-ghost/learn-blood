@@ -1,0 +1,42 @@
+// testing5: Contracts
+//
+// A function can state its rules between the signature and the body:
+//     fn average(total: u64, count: u64) -> u64
+//         requires count > 0
+//         ensures { mean => mean <= total }
+//     { total / count }
+// `requires` is what a caller must get right before the call. `ensures` is what the function
+// promises about its result, which is named before the `=>`. Both are checked while the
+// program runs, and breaking one is a trap that stops it on the spot. The message says who is
+// to blame: the caller for `requires`, the function itself for `ensures`. A bad value is
+// caught where it first turns up, not far away where it would do damage.
+//
+// Your task: a show is sometimes oversold, and the door sign should then read `full`. Leave
+// the rules on `seats_left` as they are.
+
+namespace testing5
+
+fn seats_left(seats: u64, sold: u64) -> u64
+    requires sold <= seats
+    ensures { left => left + sold == seats }
+{
+    seats - sold
+}
+
+fn door_sign(seats: u64, sold: u64) -> str {
+    let left = seats_left(seats, sold)
+    if left == 0 { "full" } else { "$left free" }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "seats still free" {
+    assert door_sign(10, 4) == "6 free"
+    assert door_sign(10, 9) == "1 free"
+}
+
+test "full and oversold shows" {
+    assert door_sign(10, 10) == "full"
+    assert door_sign(10, 12) == "full"
+    assert door_sign(0, 1) == "full"
+}

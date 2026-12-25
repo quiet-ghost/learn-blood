@@ -1,0 +1,79 @@
+// What the commands print on a terminal: the watch screen's blocks, without header and footer.
+namespace learn.watch
+
+priv fn painted(rows: Vec<learn.ui.Line>, style: learn.style.Style) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in rows { out.push(learn.ui.paint(row, style)) }
+    out
+}
+
+// The result of one check of exercise `i`: status, path, output, card and solution.
+pub fn report(
+    c: learn.course.Course,
+    i: u64,
+    o: learn.outcome.Outcome,
+    why: Option<learn.explain.Explanation>,
+    learned: Option<str>,
+    style: learn.style.Style,
+    width: u64,
+) -> Vec<str> {
+    let shown = shown_of(o, why, learned, false)
+    let compare: str = if o.kind is .Passed { c.solution_path(i) } else { "" }
+    let rows: Vec<learn.ui.Line> = []
+    add_block(mut rows, status_block(outcome_status(o), width, style), true, false)
+    add_block(mut rows, path_block(c.open_path(i), width), true, false)
+    add_block(mut rows, output_block(shown.output, width, style), true, false)
+    if shown.why is .Some(e) {
+        add_block(mut rows, explanation_card(e, false, width, style), true, false)
+    }
+    add_block(mut rows, learned_card(shown.learned, width, style), true, false)
+    add_block(mut rows, compare_block(compare, width), true, false)
+    painted(rows, style)
+}
+
+// What a pass of exercise `i` leads to. Read the progress after it is saved.
+pub fn report_next(
+    c: learn.course.Course,
+    p: learn.progress.Progress,
+    i: u64,
+    style: learn.style.Style,
+    width: u64,
+) -> Vec<str> {
+    let shown = nothing_shown()
+    add_after_pass(mut shown, c, p, i, style)
+    let rows: Vec<learn.ui.Line> = []
+    if shown.finished is .Some(done) {
+        add_block(mut rows, course_card(done, true, width, style), true, false)
+    }
+    add_block(mut rows, topic_block(shown.complete, width, style), true, false)
+    if shown.following is .Some(next) {
+        // No key here: the path to open stands in its place.
+        let line = next_title(next)
+        line.push("  ${next.concept}", .Faint)
+        let block = learn.ui.wrap_line(line, width, 2)
+        let index = c.index_of(next.name) ?? i
+        for row in path_block(c.open_path(index), width) { block.push(row.clone()) }
+        add_block(mut rows, block, true, false)
+    }
+    painted(rows, style)
+}
+
+pub fn hint_report(text: str, style: learn.style.Style, width: u64) -> Vec<str> {
+    painted(hint_card(text, width, style), style)
+}
+
+// One exercise of `check-all`.
+pub fn check_row(number: u64, total: u64, mark: Mark, name: str, style: learn.style.Style) -> str {
+    let line = learn.ui.Line.of("[$number/$total] ", .Faint)
+    match mark {
+        .Pass => line.push(glyph(style, "✓", "ok"), .Tone(.Good)),
+        .Fail => line.push(glyph(style, "✗", "x "), .Tone(.Bad)),
+        .Skip => line.push(glyph(style, "○", ". "), .Tone(.Wait)),
+    }
+    line.push("  $name", .Plain)
+    learn.ui.paint(line, style)
+}
+
+pub fn text_report(text: str, style: learn.style.Style, width: u64) -> Vec<str> {
+    painted(wrapped(text, .Plain, width), style)
+}

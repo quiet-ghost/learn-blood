@@ -1,0 +1,46 @@
+// enums2: Variants that carry data
+//
+// A variant can hold values, and each variant holds its own, so a value has exactly what its
+// case needs and nothing that would have to be left blank:
+//     enum Payment {
+//         Cash,
+//         Card(u64),
+//         Voucher { value: u64, number: u64 },
+//     }
+// Build them with `Payment.Card(2)` or `Payment.Voucher { value: 5, number: 71 }`. A `match`
+// arm names what is inside, and only that arm can use those names:
+//         .Card(fee) => fee,
+//         .Voucher { value, number } => value,
+//
+// Your task: a shop hands over parcels in three ways. Collecting is free. Post costs 4 plus 2
+// per kg. A courier costs 10, plus 1 per km, plus 2 for every floor of stairs. Add the
+// `Courier` variant, with fields `km` and `floors`, and make `fee` right for all three.
+
+namespace enums2
+
+@derive(Copy, Eq, Show)
+enum Delivery {
+    Pickup,
+    Post(u64), // the weight in kg
+}
+
+fn fee(delivery: Delivery) -> u64 {
+    match delivery {
+        .Pickup => 0,
+        .Post(kg) => 4,
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "collecting is free and post goes by weight" {
+    assert fee(Delivery.Pickup) == 0
+    assert fee(Delivery.Post(0)) == 4
+    assert fee(Delivery.Post(3)) == 10
+}
+
+test "a courier charges for distance and stairs" {
+    assert fee(Delivery.Courier { km: 3, floors: 2 }) == 17
+    assert fee(Delivery.Courier { km: 12, floors: 0 }) == 22
+    assert fee(Delivery.Courier { km: 0, floors: 0 }) == 10
+}

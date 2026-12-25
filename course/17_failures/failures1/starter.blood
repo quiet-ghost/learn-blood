@@ -1,0 +1,48 @@
+// failures1: Functions that can fail
+//
+// Some calls have no good answer to give. Such a function can fail with an error instead. An
+// error is a type made for the purpose, `fail` stops the function with one, and the signature
+// lists after `fails` every error type it may stop with:
+//     struct Overfilled {}
+//     struct Unplugged {}
+//     fn pour(cups: u64, power: bool) -> u64 fails { Overfilled, Unplugged } {
+//         if !power { fail Unplugged {} }
+//         if cups > 8 { fail Overfilled {} }
+//         cups * 250
+//     }
+// Unlike a trap, a failure can be handled by the caller. The signature shows what can go
+// wrong, and Blood makes each caller deal with it. The tests show two ways, explained there.
+//
+// Your task: `sell` returns the seats left after a sale. One order may hold at most 6 seats,
+// and that rule is written: get it accepted. Then make an order for more seats than there are
+// fail with `SoldOut` instead of trapping.
+
+namespace failures1
+
+@derive(Copy)
+struct SoldOut {}
+@derive(Copy)
+struct TooMany {}
+
+fn sell(seats: u64, wanted: u64) -> u64 fails { SoldOut } {
+    if wanted > 6 {
+        fail TooMany {}
+    }
+    seats - wanted
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "orders that go through" {
+    // `?` after a call: if the call fails, the test fails.
+    assert sell(50, 4)? == 46
+    assert sell(6, 6)? == 0
+    assert sell(10, 0)? == 10
+}
+
+test "orders that are refused" {
+    // `?? 999` gives 999 when the call fails.
+    assert (sell(3, 4) ?? 999) == 999
+    assert (sell(0, 1) ?? 999) == 999
+    assert (sell(50, 7) ?? 999) == 999
+}

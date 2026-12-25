@@ -1,0 +1,49 @@
+// modules2: `pub` and `priv`
+//
+// `pub` offers something to other code. `priv` keeps it back, so a type can decide how its
+// values come to be, and nobody else can fill in a starting value of their own. On a field:
+//     pub struct Jar {
+//         pub label: str
+//         priv coins: u64
+//     }
+// Only the struct's own namespace can build a `Jar { .. }` or change `coins`. Other namespaces
+// in the same package may still read it. So the home namespace offers a `pub` function that
+// builds one, and everyone else calls that:
+//     pub fn Jar.new(label: str) -> Jar { Jar { label, coins: 0 } }
+// It is called by the full name of the type: `bank.Jar.new("trip")`.
+//
+// Your task: a coffee shop's stamp cards must always start with no stamps, so `stamps` is
+// private. Get `sign_up` accepted. Leave the field private.
+
+namespace modules2.loyalty
+
+pub struct Card {
+    pub owner: str
+    priv stamps: u64
+}
+
+pub fn Card.stamp(mut card: Card) {
+    card.stamps += 1
+}
+
+namespace modules2
+
+fn sign_up(name: str) -> modules2.loyalty.Card {
+    modules2.loyalty.Card { owner: name.clone(), stamps: 0 }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a new card is empty" {
+    let card = sign_up("Noor")
+    assert card.owner == "Noor"
+    assert card.stamps == 0
+    assert sign_up("Ivo").owner == "Ivo"
+}
+
+test "stamps add up on one card" {
+    let card = sign_up("Ivo")
+    card.stamp()
+    card.stamp()
+    assert card.stamps == 2
+}

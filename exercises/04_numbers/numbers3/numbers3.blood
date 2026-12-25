@@ -1,0 +1,27 @@
+// numbers3: Too big for the type
+//
+// Each type has a largest value: `u8` stops at 255, `u16` at 65535 and `u32` at about four
+// billion. Blood checks `+`, `-` and `*`. When a result does not fit, the program stops with a
+// trap, `integer_overflow`, instead of carrying on with a wrong number. A trap happens while
+// the code runs, so the file is accepted first and then a test stops.
+//
+// A calculation has the type of its two sides, whatever is done with the result afterwards.
+//
+// Your task: `pixels` counts the dots on a screen. It works for tiny screens and traps on real
+// ones. Make it work for every width and height.
+
+namespace numbers3
+
+fn pixels(width: u16, height: u16) -> u32 {
+    (width * height).to_u32()
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "dots on a screen" {
+    assert pixels(16, 9) == 144
+    assert pixels(640, 480) == 307200
+    assert pixels(1920, 1080) == 2073600
+    assert pixels(0, 1080) == 0
+    assert pixels(65535, 65535) == 4294836225
+}

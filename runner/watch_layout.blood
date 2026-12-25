@@ -1,0 +1,256 @@
+// Which parts of the watch screen get the rows of a window that is too small.
+namespace learn.watch
+
+// Blood's output keeps this many lines before the explanation gets any.
+priv const OUTPUT_ROWS: u64 = 8
+
+// How much of the air is gone, one step at a time: the lesson row, then the blank rows below
+// the status, below the bar, above the footer, between the blocks and below the path.
+priv const NO_LESSON: u64 = 1
+priv const NO_STATUS_GAP: u64 = 2
+priv const NO_HEAD_GAP: u64 = 3
+priv const NO_FOOT_GAP: u64 = 4
+priv const NO_BLOCK_GAPS: u64 = 5
+priv const NO_PATH_GAP: u64 = 6
+
+// The parts of a screen, already as wide as the window allows. A card is whole or not there,
+// so each has its stand-in beside it.
+pub struct Parts {
+    pub width: u64,
+    pub style: learn.style.Style,
+    // The title row, then the bar.
+    pub head: Vec<learn.ui.Line> = [],
+    pub status: Vec<learn.ui.Line> = [],
+    pub path: Vec<learn.ui.Line> = [],
+    // The reset question takes the place of everything below the path.
+    pub question: Vec<learn.ui.Line> = [],
+    pub question_row: Vec<learn.ui.Line> = [],
+    pub output: Vec<learn.ui.Line> = [],
+    pub hint: Vec<learn.ui.Line> = [],
+    pub hint_rows: Vec<learn.ui.Line> = [],
+    pub explanation: Vec<learn.ui.Line> = [],
+    pub pointer: Vec<learn.ui.Line> = [],
+    pub learned: Vec<learn.ui.Line> = [],
+    pub learned_pointer: Vec<learn.ui.Line> = [],
+    pub compare: Vec<learn.ui.Line> = [],
+    pub complete: Vec<learn.ui.Line> = [],
+    pub course: Vec<learn.ui.Line> = [],
+    pub course_small: Vec<learn.ui.Line> = [],
+    pub course_line: Vec<learn.ui.Line> = [],
+    pub action: Vec<learn.ui.Line> = [],
+    pub action_short: Vec<learn.ui.Line> = [],
+    pub notice: Vec<learn.ui.Line> = [],
+    pub lesson: Vec<learn.ui.Line> = [],
+    pub keys: Vec<learn.ui.Line> = [],
+}
+
+pub struct Layout {
+    pub head: Vec<learn.ui.Line>,
+    pub body: Vec<learn.ui.Line>,
+    pub foot: Vec<learn.ui.Line>,
+}
+
+pub fn Layout.height(l: Layout) -> u64 {
+    l.head.len() + l.body.len() + l.foot.len()
+}
+
+// Which blocks are still in, while the screen is being made to fit.
+@derive(Copy)
+priv struct Plan {
+    pips: bool,
+    explanation: bool,
+    learned: bool,
+    stand_ins: bool,
+    complete: bool,
+    compare: bool,
+    bar: bool,
+    header: bool,
+    concept: bool,
+    question: bool,
+    output_shown: bool,
+    course: bool,
+    notice: bool,
+}
+
+// Gives up the next least important block. False when nothing is left to give up. The status
+// row, the path, a hint that was asked for, the way on after a pass and the keys stay.
+priv fn shrink(mut plan: Plan) -> bool {
+    if plan.explanation {
+        plan.explanation = false
+    } else if plan.learned {
+        plan.learned = false
+    } else if plan.complete {
+        plan.complete = false
+    } else if plan.compare {
+        plan.compare = false
+    } else if plan.bar {
+        plan.bar = false
+    } else if plan.header {
+        plan.header = false
+    } else if plan.concept {
+        plan.concept = false
+    } else if plan.question {
+        plan.question = false
+    } else if plan.stand_ins {
+        plan.stand_ins = false
+    } else if plan.output_shown {
+        plan.output_shown = false
+    } else if plan.course {
+        plan.course = false
+    } else {
+        return false
+    }
+    true
+}
+
+priv fn append(mut out: Vec<learn.ui.Line>, rows: Vec<learn.ui.Line>) {
+    for row in rows { out.push(row.clone()) }
+}
+
+// A block, with a blank row above it if asked for and there is something to stand apart from.
+priv fn add_block(mut out: Vec<learn.ui.Line>, block: Vec<learn.ui.Line>, blank: bool, under: bool) {
+    if block.is_empty() { return }
+    if blank && (under || !out.is_empty()) { out.push(learn.ui.Line.new()) }
+    append(mut out, block)
+}
+
+// A block below the path, which ends at row `start`.
+priv fn add_below(mut out: Vec<learn.ui.Line>, block: Vec<learn.ui.Line>, start: u64, level: u64) {
+    let gone: u64 = if out.len() == start { NO_PATH_GAP } else { NO_BLOCK_GAPS }
+    add_block(mut out, block, level < gone, false)
+}
+
+priv fn either(first: bool, a: Vec<learn.ui.Line>, b: Vec<learn.ui.Line>) -> Vec<learn.ui.Line> {
+    if first { a.clone() } else { b.clone() }
+}
+
+// The output in `room` rows. A tall one keeps its start, and its last row says how much is hidden.
+priv fn output_rows(p: Parts, plan: Plan, room: u64) -> Vec<learn.ui.Line> {
+    if !plan.output_shown || room == 0 { return [] }
+    if p.output.len() <= room { return p.output.clone() }
+    let out: Vec<learn.ui.Line> = []
+    for i in 0..room - 1 { out.push(p.output[i].clone()) }
+    let hidden = p.output.len() - (room - 1)
+    let unit: str = if hidden == 1 { "line" } else { "lines" }
+    let note = learn.ui.Line.of("+ $hidden more $unit. ./learn-blood run prints everything.", .Faint)
+    out.push(learn.ui.clip_line(note, p.width, p.style))
+    out
+}
+
+priv fn build(p: Parts, plan: Plan, level: u64, room: u64, hint: Vec<learn.ui.Line>) -> Layout {
+    let head: Vec<learn.ui.Line> = []
+    if plan.header {
+        if plan.bar {
+            append(mut head, p.head)
+        } else if !p.head.is_empty() {
+            head.push(p.head[0].clone())
+        }
+    }
+    let under = !head.is_empty()
+    let body: Vec<learn.ui.Line> = []
+    add_block(mut body, p.status, level < NO_HEAD_GAP, under)
+    add_block(mut body, p.path, level < NO_STATUS_GAP, under)
+    let start = body.len()
+    if !p.question.is_empty() {
+        add_below(mut body, either(plan.question, p.question, p.question_row), start, level)
+    } else {
+        add_below(mut body, output_rows(p, plan, room), start, level)
+        add_below(mut body, hint, start, level)
+        let none: Vec<learn.ui.Line> = []
+        let pointer = either(plan.stand_ins, p.pointer, none)
+        add_below(mut body, either(plan.explanation, p.explanation, pointer), start, level)
+        let taller = either(plan.stand_ins, p.learned_pointer, none)
+        add_below(mut body, either(plan.learned, p.learned, taller), start, level)
+        if plan.compare { add_below(mut body, p.compare, start, level) }
+        if !p.course.is_empty() {
+            let card = either(plan.pips, p.course, p.course_small)
+            add_below(mut body, either(plan.course, card, p.course_line), start, level)
+        } else if plan.complete {
+            add_below(mut body, p.complete, start, level)
+        }
+        add_below(mut body, either(plan.concept, p.action, p.action_short), start, level)
+    }
+    let foot: Vec<learn.ui.Line> = []
+    if plan.notice { append(mut foot, p.notice) }
+    if level < NO_LESSON { append(mut foot, p.lesson) }
+    append(mut foot, p.keys)
+    if level < NO_FOOT_GAP && !body.is_empty() && !foot.is_empty() { body.push(learn.ui.Line.new()) }
+    Layout { head, body, foot }
+}
+
+// The least air that has to go for everything in the plan to fit with the output whole.
+priv fn whole_level(p: Parts, plan: Plan, rows: u64) -> Option<u64> {
+    for level in 0..NO_PATH_GAP + 1 {
+        if build(p, plan, level, p.output.len(), p.hint).height() <= rows { return .Some(level) }
+    }
+    .None
+}
+
+// The rows the rest leaves for the output, if they show at least `least` of its lines.
+priv fn cut_room(p: Parts, plan: Plan, level: u64, rows: u64, least: u64) -> Option<u64> {
+    if p.output.is_empty() || !plan.output_shown { return .None }
+    let others = build(p, plan, level, 1, p.hint).height() - 1
+    let room = rows.saturating_sub(others)
+    // One of the rows says what is hidden.
+    if room <= least { return .None }
+    .Some(room)
+}
+
+// The hint's text without its card, cut to `room` rows but never to none.
+priv fn hint_start(p: Parts, room: u64) -> Vec<learn.ui.Line> {
+    let kept: u64 = std.num.max(room, 1)
+    if p.hint_rows.len() <= kept { return p.hint_rows.clone() }
+    let out: Vec<learn.ui.Line> = []
+    for i in 0..kept - 1 { out.push(p.hint_rows[i].clone()) }
+    let note = learn.ui.Line.of("Make the window taller to read the hint.", .Faint)
+    out.push(learn.ui.clip_line(note, p.width, p.style))
+    out
+}
+
+// The output is only cut when the rows it loses are needed, so none is left free beside it.
+pub fn compose(p: Parts, rows: u64) -> Layout {
+    let plan = Plan {
+        pips: true,
+        explanation: true,
+        learned: true,
+        stand_ins: true,
+        complete: true,
+        compare: true,
+        bar: true,
+        header: true,
+        concept: true,
+        question: true,
+        output_shown: true,
+        course: true,
+        notice: true,
+    }
+    let all = p.output.len()
+    if build(p, plan, 0, all, p.hint).height() <= rows { return build(p, plan, 0, all, p.hint) }
+    plan.pips = false
+    if whole_level(p, plan, rows) is .Some(level) { return build(p, plan, level, all, p.hint) }
+    // The blocks stay apart while the output still has enough lines.
+    for level in NO_HEAD_GAP..NO_PATH_GAP + 1 {
+        if cut_room(p, plan, level, rows, OUTPUT_ROWS) is .Some(room) {
+            return build(p, plan, level, room, p.hint)
+        }
+    }
+    while shrink(mut plan) {
+        if whole_level(p, plan, rows) is .Some(level) { return build(p, plan, level, all, p.hint) }
+        if cut_room(p, plan, NO_PATH_GAP, rows, 0) is .Some(room) {
+            return build(p, plan, NO_PATH_GAP, room, p.hint)
+        }
+    }
+    let layout = build(p, plan, NO_PATH_GAP, 0, p.hint)
+    if p.hint.is_empty() && layout.height() <= rows { return layout }
+    let rest = layout.height() - p.hint.len()
+    let hint = hint_start(p, rows.saturating_sub(rest))
+    if build(p, plan, NO_PATH_GAP, 0, hint).height() > rows {
+        // The last resort: the notice goes away with the next key anyway.
+        plan.notice = false
+        hint = hint_start(p, (rows + p.notice.len()).saturating_sub(rest))
+    }
+    // Without its frame the hint may leave rows over, and the output takes them.
+    let free = rows.saturating_sub(build(p, plan, NO_PATH_GAP, 0, hint).height())
+    plan.output_shown = true
+    build(p, plan, NO_PATH_GAP, free, hint)
+}

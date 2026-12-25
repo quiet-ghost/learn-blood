@@ -1,0 +1,35 @@
+// services1: Saying what a function needs
+//
+// Everything outside your program, such as the clock, files, the screen or environment
+// variables, is reached through a service. A function that uses one says so after its result:
+//     fn stamp() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() }
+// A function that calls such a function needs the service too, and has to say it as well.
+// So a signature tells you which services a call uses, without reading any body, and a test
+// can answer each of them with a pretend one.
+//
+// `std.sys.Env.var("NAME")` reads an environment variable and answers with an `Option`.
+//
+// Your task: get the receipt titles past the checker.
+
+namespace services1
+
+fn shop_name() -> str needs { std.sys.Env } {
+    std.sys.Env.var("SHOP_NAME") ?? "Corner Shop"
+}
+
+fn receipt_title(number: u64) -> str {
+    let name = shop_name()
+    "$name, receipt $number"
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the title uses the shop's name" {
+    // `provide` supplies a service to its block. `Env.Test` is a pretend environment.
+    // The next exercise is about this.
+    provide { std.sys.Env.Test } {
+        assert receipt_title(7) == "Corner Shop, receipt 7"
+        std.sys.Env.Test.set("SHOP_NAME", "Ada's Books")
+        assert receipt_title(8) == "Ada's Books, receipt 8"
+    }
+}

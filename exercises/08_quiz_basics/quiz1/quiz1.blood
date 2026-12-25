@@ -1,0 +1,65 @@
+// quiz1: The stamp card
+//
+// This one mixes what you have met so far: functions, number types, `if`, loops and text.
+// There is nothing new in it, and there is more than one thing to do.
+//
+// A cafe stamps a card for every cup. A card has 8 places, and every eighth cup is free.
+//
+// Your task: make the bill add up, make the card show the right places, and fill the hole in
+// `receipt`. A receipt reads like this, with no spaces around the customer's name:
+//     Ada: 9 cups, pay 1600p [x.......]
+// A single cup is written `1 cup`.
+
+namespace quiz1
+
+const STAMPS_PER_CARD: u64 = 8
+
+fn free_cups(cups: u64) -> u64 {
+    cups / STAMPS_PER_CARD
+}
+
+/// A `///` comment describes what is below it. The price of a cup is in pence, as a `u32`.
+fn bill(cups: u64, price: u32) -> u64 {
+    let paid = cups - free_cups(cups)
+    paid * price
+}
+
+/// The card being filled: an `x` for each stamp on it and a `.` for each empty place.
+fn card(cups: u64) -> str {
+    let stamps = cups % STAMPS_PER_CARD
+    let places = ""
+    for place in 0..=STAMPS_PER_CARD {
+        if place < stamps {
+            places.push("x")
+        } else {
+            places.push(".")
+        }
+    }
+    places
+}
+
+fn receipt(name: str, cups: u64, price: u32) -> str {
+    ?1: str
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "every eighth cup is free" {
+    assert bill(7, 200) == 1400
+    assert bill(8, 200) == 1400
+    assert bill(17, 150) == 2250
+    assert bill(0, 200) == 0
+}
+
+test "the card shows the stamps since the last free cup" {
+    assert card(0) == "........"
+    assert card(3) == "xxx....."
+    assert card(8) == "........"
+    assert card(15) == "xxxxxxx."
+}
+
+test "a receipt for the customer" {
+    assert receipt("  Ada ", 9, 200) == "Ada: 9 cups, pay 1600p [x.......]"
+    assert receipt("Bo", 1, 250) == "Bo: 1 cup, pay 250p [x.......]"
+    assert receipt("Cleo\n", 0, 250) == "Cleo: 0 cups, pay 0p [........]"
+}

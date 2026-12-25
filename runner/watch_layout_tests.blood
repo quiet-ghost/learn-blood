@@ -1,0 +1,163 @@
+namespace learn.watch
+
+priv fn row(text: str) -> Vec<learn.ui.Line> {
+    let out: Vec<learn.ui.Line> = []
+    out.push(learn.ui.Line.of(text, .Plain))
+    out
+}
+
+priv fn numbered(count: u64) -> Vec<learn.ui.Line> {
+    let out: Vec<learn.ui.Line> = []
+    for i in 0..count {
+        let n = i + 1
+        out.push(learn.ui.Line.of("$n", .Plain))
+    }
+    out
+}
+
+priv fn parts_with(output: u64) -> Parts {
+    let p = Parts { width: 80, style: learn.style.Style { color: false } }
+    p.status = row("status")
+    p.path = row("path")
+    p.output = numbered(output)
+    p.keys = row("keys")
+    p
+}
+
+// Head, body and foot, one text per row.
+priv fn texts(p: Parts, rows: u64) -> Vec<str> {
+    let layout = compose(p, rows)
+    let out: Vec<str> = []
+    for line in layout.head { out.push(line.text()) }
+    for line in layout.body { out.push(line.text()) }
+    for line in layout.foot { out.push(line.text()) }
+    out
+}
+
+test "blank rows go one at a time: below the status, above the footer, below the path" {
+    let p = parts_with(1)
+    assert texts(p, 20) == ["status", "", "path", "", "1", "", "keys"]
+    assert texts(p, 6) == ["status", "path", "", "1", "", "keys"]
+    assert texts(p, 5) == ["status", "path", "", "1", "keys"]
+    assert texts(p, 4) == ["status", "path", "1", "keys"]
+}
+
+test "the row below the bar goes after the one below the status" {
+    let p = parts_with(1)
+    p.head = row("title")
+    assert texts(p, 9) == ["title", "", "status", "", "path", "", "1", "", "keys"]
+    assert texts(p, 8) == ["title", "", "status", "path", "", "1", "", "keys"]
+    assert texts(p, 7) == ["title", "status", "path", "", "1", "", "keys"]
+}
+
+test "the lesson row goes before any blank row" {
+    let p = parts_with(1)
+    p.lesson = row("lesson")
+    assert texts(p, 8).contains("lesson")
+    assert texts(p, 7) == ["status", "", "path", "", "1", "", "keys"]
+}
+
+test "a tall output is cut to eight rows before the explanation gives way" {
+    let p = parts_with(20)
+    p.explanation = row("meaning")
+    p.pointer = row("press w")
+    let cut = texts(p, 13)
+    assert cut.len() == 13
+    assert cut.contains("8")
+    assert !cut.contains("9")
+    assert cut.contains("+ 12 more lines. ./learn-blood run prints everything.")
+    assert cut.contains("meaning")
+    let tight = texts(p, 12)
+    assert tight.contains("press w")
+    assert !tight.contains("meaning")
+}
+
+test "a cut output fills the window, with its blocks apart" {
+    let p = parts_with(20)
+    p.explanation = row("meaning")
+    let out = texts(p, 17)
+    let note: str = "+ 11 more lines. ./learn-blood run prints everything."
+    assert out == [
+        "status", "path", "", "1", "2", "3", "4", "5", "6", "7", "8", "9", note, "", "meaning", "",
+        "keys",
+    ]
+}
+
+test "the rows the explanation frees go to the output" {
+    let p = parts_with(12)
+    p.explanation = numbered(6)
+    p.pointer = row("press w")
+    let cut = texts(p, 12)
+    assert cut.len() == 12
+    assert cut.contains("7")
+    assert cut.contains("+ 5 more lines. ./learn-blood run prints everything.")
+    // Whole again, the output leaves a row to stand apart with.
+    assert texts(p, 17) == [
+        "status", "path", "", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12",
+        "press w", "keys",
+    ]
+}
+
+test "no row is free while the output is cut" {
+    let failing = parts_with(30)
+    failing.head = numbered(2)
+    failing.lesson = row("lesson")
+    failing.explanation = numbered(10)
+    failing.pointer = row("press w")
+    let passed = parts_with(30)
+    passed.head = numbered(2)
+    passed.lesson = row("lesson")
+    passed.learned = numbered(7)
+    passed.learned_pointer = row("taller")
+    passed.compare = row("compare")
+    passed.complete = row("complete")
+    passed.action = row("next")
+    passed.action_short = row("next")
+    for rows in 8u64..45 {
+        assert compose(failing, rows).height() == rows
+        assert compose(passed, rows).height() == rows
+    }
+}
+
+test "the learned card gives way after the output, then what is below it" {
+    let p = parts_with(1)
+    p.learned = numbered(5)
+    p.learned_pointer = row("taller")
+    p.compare = row("compare")
+    p.complete = row("complete")
+    p.action = row("next")
+    p.action_short = row("next")
+    assert texts(p, 8) == ["status", "path", "1", "taller", "compare", "complete", "next", "keys"]
+    assert texts(p, 7) == ["status", "path", "1", "taller", "compare", "next", "keys"]
+    assert texts(p, 6) == ["status", "path", "1", "taller", "next", "keys"]
+    assert texts(p, 5) == ["status", "path", "1", "next", "keys"]
+    assert texts(p, 4) == ["status", "path", "next", "keys"]
+}
+
+test "the bar goes before the header, and both before the path" {
+    let p = parts_with(0)
+    p.head = row("title")
+    p.head.push(learn.ui.Line.of("bar", .Plain))
+    assert texts(p, 5) == ["title", "bar", "status", "path", "keys"]
+    assert texts(p, 4) == ["title", "status", "path", "keys"]
+    assert texts(p, 3) == ["status", "path", "keys"]
+}
+
+test "a hint too long for the window is cut, never dropped" {
+    let p = parts_with(12)
+    p.hint = numbered(9)
+    p.hint_rows = row("first")
+    p.hint_rows.push(learn.ui.Line.of("second", .Plain))
+    p.hint_rows.push(learn.ui.Line.of("third", .Plain))
+    let out = texts(p, 5)
+    assert out == ["status", "path", "first", "Make the window taller to read the hint.", "keys"]
+}
+
+test "the question takes the place of the output" {
+    let p = parts_with(3)
+    p.question = numbered(4)
+    p.question_row = row("reset?")
+    assert texts(p, 20).contains("4")
+    let tight = texts(p, 4)
+    assert tight == ["status", "path", "reset?", "keys"]
+}

@@ -1,0 +1,192 @@
+// A `-->` block of Blood's: the position, the quoted source and a pointer under the column.
+namespace learn.ui
+
+// Where reading goes on, and the column of the block's gutter.
+@derive(Copy)
+priv struct Block { next: u64, gutter: u64 }
+
+// A position: what comes before the file's name, the name with its numbers, and the numbers.
+priv struct Position {
+    folder: str,
+    file: str,
+    line: u64,
+    column: Option<u64>,
+}
+
+priv fn arrow_position(line: str) -> Option<str> {
+    let tail: str = line.trim()
+    if !tail.starts_with("--> ") { return .None }
+    .Some(tail[4..].clone())
+}
+
+priv fn read_position(text: str) -> Position {
+    let parts = text.split(":")
+    let last = parts.len() - 1
+    let line: u64 = 0
+    let column: Option<u64> = .None
+    if last >= 2 && number_in(parts[last - 1]) is .Some(found) {
+        line = found
+        column = number_in(parts[last])
+    } else if last >= 1 {
+        line = number_in(parts[last]) ?? 0
+    }
+    let name: u64 = 0
+    for i in 0..parts[0].len() {
+        if parts[0].byte(i) == '/' { name = i + 1 }
+    }
+    Position { folder: text[0..name].clone(), file: text[name..].clone(), line, column }
+}
+
+priv fn number_in(text: str) -> Option<u64> {
+    if text.is_empty() { return .None }
+    for i in 0..text.len() {
+        if !is_number_byte(text.byte(i)) { return .None }
+    }
+    .Some(std.num.parse_u64(text) ?? 0)
+}
+
+// `12 | source`, a bare `|`, or the `...` of lines left out.
+priv fn is_quoted(line: str) -> bool {
+    let at: u64 = 0
+    while at < line.len() && (line.byte(at) == ' ' || is_number_byte(line.byte(at))) { at += 1 }
+    if at < line.len() && line.byte(at) == '|' { return true }
+    let tail: str = line.trim()
+    tail == "..."
+}
+
+// The line number a quoted row starts with, "" for a row without one.
+priv fn row_number(line: str) -> str {
+    let from = leading_spaces(line)
+    let end = from
+    while end < line.len() && is_number_byte(line.byte(end)) { end += 1 }
+    line[from..end].clone()
+}
+
+priv fn source_block(
+    mut out: Vec<Line>,
+    lines: Vec<str>,
+    arrow: u64,
+    found: str,
+    width: u64,
+    s: learn.style.Style,
+) -> Block {
+    let position = read_position(found)
+    let end = arrow + 1
+    let digits: u64 = "${position.line}".len()
+    while end < lines.len() && is_quoted(lines[end]) {
+        digits = std.num.max<u64>(digits, row_number(lines[end]).len())
+        end += 1
+    }
+    push_rows(mut out, arrow_rows(position, digits, width, s))
+    for i in arrow + 1..end {
+        let number = row_number(lines[i])
+        if !number.is_empty() {
+            numbered_row(mut out, lines[i], number, position, digits, width, s)
+            continue
+        }
+        let tail: str = lines[i].trim()
+        // The empty row under the position only makes sense under `-->`.
+        if i == arrow + 1 && tail == "|" && s.unicode { continue }
+        let row = Line.of(spaces(digits + 2), .Faint)
+        if tail.starts_with("|") {
+            row.push(either(s, "│", "|"), .Faint)
+            row.push(learn.style.clean(tail[1..]), .Plain)
+        } else {
+            row.push(either(s, "│ ", "| "), .Faint)
+            row.push(tail, .Faint)
+        }
+        push_rows(mut out, cut_line(row, width))
+    }
+    Block { next: end, gutter: digits + 2 }
+}
+
+// The folder faint and the file as a place. Without room for both, the folder gives way.
+priv fn arrow_rows(position: Position, digits: u64, width: u64, s: learn.style.Style) -> Vec<Line> {
+    let row = Line.new()
+    if s.unicode {
+        row.push(spaces(digits + 2), .Faint)
+        row.push("╭─ ", .Faint)
+    } else {
+        row.push(spaces(digits + 1), .Faint)
+        row.push("--> ", .Faint)
+    }
+    let needed = row.width() + learn.style.text_width(position.folder) + learn.style.text_width(position.file)
+    if needed <= width {
+        row.push(position.folder, .Faint)
+    } else if !position.folder.is_empty() {
+        row.push(cut_mark(s), .Faint)
+    }
+    row.push(position.file, .Place)
+    cut_line(row, width)
+}
+
+priv fn numbered_row(
+    mut out: Vec<Line>,
+    line: str,
+    number: str,
+    position: Position,
+    digits: u64,
+    width: u64,
+    s: learn.style.Style,
+) {
+    let after = leading_spaces(line) + number.len()
+    let bar = line.find_from("|", after) ?? line.len()
+    let from: u64 = std.num.min<u64>(bar + 1, line.len())
+    if from < line.len() && line.byte(from) == ' ' { from += 1 }
+    let source: str = line[from..].clone()
+    let named = number_in(number) == .Some(position.line)
+
+    let room: u64 = std.num.max<u64>(width.saturating_sub(digits + 4), 1)
+    let parts = cut_line(highlight(learn.style.clean(source)), room)
+    let pointer: Option<(u64, u64)> = .None
+    if named && position.column is .Some(column) {
+        let place = under_column(parts, source, column, room)
+        // The end of a line that fills its row has its cell on the next one.
+        if place.0 == parts.len() { parts.push(Line.new()) }
+        pointer = .Some(place)
+    }
+    for i in 0..parts.len() {
+        let row = Line.new()
+        if i == 0 {
+            let ink: Ink = if named { .Strong(.Bad) } else { .Faint }
+            row.push(" ", ink)
+            row.push(spaces(digits - number.len()), ink)
+            row.push(number, ink)
+            row.push(either(s, " │ ", " | "), .Faint)
+        } else {
+            row.push(spaces(digits + 2), .Faint)
+            row.push(either(s, "│ ", "| "), .Faint)
+        }
+        row.join(parts[i])
+        out.push(row)
+        if pointer is .Some(place) && place.0 == i {
+            let mark = Line.of(spaces(digits + 2), .Faint)
+            mark.push(either(s, "│ ", "| "), .Faint)
+            mark.push(spaces(place.1), .Plain)
+            mark.push("^", .Strong(.Bad))
+            out.push(mark)
+        }
+    }
+}
+
+// The row and cell under a column. Blood counts characters from 1 and a tab as one, so the
+// text before it is measured the way it is shown.
+priv fn under_column(parts: Vec<Line>, source: str, column: u64, room: u64) -> (u64, u64) {
+    let before: str = ""
+    let count: u64 = 1
+    for scalar in source.chars() {
+        if count >= column { break }
+        let c: u32 = scalar
+        std.text.push_scalar(mut before, c)
+        count += 1
+    }
+    let cell = learn.style.text_width(learn.style.clean(before))
+    let row: u64 = 0
+    while row + 1 < parts.len() && cell >= parts[row].width() {
+        cell -= parts[row].width()
+        row += 1
+    }
+    // Past the end of a row that is full.
+    if cell >= room { return (row + 1, 0) }
+    (row, cell)
+}

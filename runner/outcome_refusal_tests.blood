@@ -1,0 +1,95 @@
+namespace learn.outcome
+
+test "several diagnostics in one refusal are each cleaned, shown once and ordered" {
+    let late = "[check] rejected typed_hole: $$h2 : u64\n  borrow n : u64 (s:s.last) at s.blood:24:11 (expr 2)\n  --> s.blood:24:11\n   |\n24 |     b"
+    let early = "[load] rejected unbound_name: x (s.blood) at s.blood:9:5\n --> s.blood:9:5\n  |\n9 | a"
+    let want = "unbound_name: x\n --> exercises/t/s/s.blood:9:5\n  |\n9 | a\n\ntyped_hole: $$h2 : u64\n  borrow n : u64\n  --> exercises/t/s/s.blood:24:11\n   |\n24 |     b"
+    let context = context_for("s", "")
+    assert refusal_text("$late\n$early\n$late", context) == want
+    let found = diagnostics_of(["$late\n$early", late.clone()], context)
+    assert found.len() == 2
+    assert found[0].code == "unbound_name"
+}
+
+test "diagnostics on one line are ordered by column, the exercise file first" {
+    let context = context_for("s", "")
+    context.files.push(Source { name: "other.blood", text: "" })
+    let why = "[check] rejected c: m at other.blood:1:1\n --> other.blood:1:1\n[check] rejected b: m at s.blood:3:9\n --> s.blood:3:9\n[check] rejected a: m at s.blood:3:2\n --> s.blood:3:2"
+    let found = diagnostics_of([why], context)
+    assert found[0].code == "a"
+    assert found[1].code == "b"
+    assert found[2].code == "c"
+}
+
+test "a note loses its position, and its block when the line is already shown" {
+    let why = "[access] rejected use_after_move: use of moved value `p` (moved at expr 13) here (s:s.f) at s.blood:3:9 (expr 2)\n --> s.blood:3:9\n  |\n3 | two(p, p)\n at s.blood:3:5: `p` moved here\n --> s.blood:3:5\n  |\n3 | two(p, p)\n at s.blood:3:9: borrowed here\n --> s.blood:3:9\n  |\n3 | two(p, p)\n at s.blood:3:9: used here"
+    let want = "use_after_move: use of moved value `p` here\n --> exercises/t/s/s.blood:3:9\n  |\n3 | two(p, p)\nnote: `p` moved here (column 5)\nnote: borrowed here\nnote: used here"
+    assert refusal_text(why, context_for("s", "")) == want
+}
+
+test "a gap is cleaned like a rejection, also as the second diagnostic" {
+    let gap = "[check] unsupported closure: a closure or function can be stored or returned only as a `fn(T) -> R` (s.f) at s.blood:4:13\n --> s.blood:4:13\n  |\n4 |     let f = g"
+    let first = "[check] rejected c: m (s.g) at s.blood:2:1\n --> s.blood:2:1"
+    let context = context_for("s", "")
+    let found = diagnostics_of(["$first\n$gap"], context)
+    assert found.len() == 2
+    assert found[0].code == "c"
+    assert found[0].text == "c: m\n --> exercises/t/s/s.blood:2:1"
+    assert found[1].code == "unsupported"
+    assert found[1].text == "unsupported closure: a closure or function can be stored or returned only as a `fn(T) -> R`\n --> exercises/t/s/s.blood:4:13\n  |\n4 |     let f = g"
+}
+
+test "a gap without a position loses Blood's number for the place" {
+    let context = context_for("s", "")
+    let by_expression = "[lower] unsupported construct: callee_facts at expression 7: why (s.f)"
+    assert refusal_text(by_expression, context) == "unsupported construct: callee_facts: why"
+    assert refusal_text("[access] unsupported ownership at 40..52 (s.f)", context) == "unsupported ownership"
+}
+
+test "a borrow's expression number goes, other parentheses stay" {
+    assert drop_expr("view (borrowed at expr 12) (s.f) (expr -1)") == "view (s.f)"
+    assert drop_expr("call f(expr 1) (not an expr 2)") == "call f(expr 1) (not an expr 2)"
+}
+
+/// What the runner makes of one refused test.
+priv fn refused_run(why: str) -> Outcome {
+    let json = "{\"choices\":[],\"refusals\":[{\"name\":\"s.a\",\"why\":\"$why\"}],\"exit_code\":2}"
+    read_json(json, 2, context_for("s", ""))
+}
+
+/// About the learner's code, with nothing to look an explanation up by.
+priv fn has_no_code(seen: Outcome) -> bool {
+    seen.kind == .Compile && seen.code == "" && seen.key == ""
+}
+
+test "a dependency cycle is about the learner's code" {
+    let seen = refused_run("[check] dependency cycle (s.a)")
+    assert has_no_code(seen)
+    assert seen.text == "dependency cycle"
+}
+
+test "a malformed refusal is about the learner's code" {
+    let seen = refused_run("[lower] malformed at byte 42")
+    assert has_no_code(seen)
+    assert seen.text == "malformed at byte 42"
+}
+
+test "a missing definition is about the learner's code" {
+    let seen = refused_run("[check] missing definition helper#65706b46")
+    assert has_no_code(seen)
+    assert seen.text == "missing definition helper"
+}
+
+test "a needed callee points into the learner's file, without Blood's numbers" {
+    let placed = refused_run("[check] needs callee s.helper at s.blood:3:5")
+    assert has_no_code(placed)
+    assert placed.text == "needs callee s.helper at exercises/t/s/s.blood:3:5"
+    let numbered = refused_run("[check] needs callee s.helper at expression 7")
+    assert numbered.text == "needs callee s.helper"
+}
+
+test "an unknown intrinsic is about the learner's code" {
+    let seen = refused_run("[check] unknown intrinsic nope")
+    assert has_no_code(seen)
+    assert seen.text == "unknown intrinsic nope"
+}

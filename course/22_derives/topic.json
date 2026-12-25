@@ -1,0 +1,9 @@
+{
+  "title": "Derives",
+  "guide": "std",
+  "exercises": [
+    { "name": "derives1", "concept": "derived traits for keys and sorting", "fails": "compile:trait_impl" },
+    { "name": "derives2", "concept": "JSON both ways", "fails": "compile:typed_hole" },
+    { "name": "derives3", "concept": "arguments from a struct", "fails": "test" }
+  ]
+}

@@ -1,0 +1,103 @@
+// Markdown's inline marks, turned into ink.
+namespace learn.ui
+
+/// Markdown's `code` and **bold**. With colour the marks go and the ink shows them;
+/// without colour they stay, or nothing would.
+pub fn prose(text: str, base: Ink, s: learn.style.Style) -> Line {
+    if !s.color { return Line.of(text, base) }
+    let out = Line.new()
+    marked(mut out, text, base, false, true)
+    out
+}
+
+// Like prose, but the backticks stay, faint: for Blood's messages, where every character
+// counts.
+priv fn quoted(text: str, base: Ink) -> Line {
+    let out = Line.new()
+    marked(mut out, text, base, true, false)
+    out
+}
+
+priv fn marked(mut out: Line, text: str, base: Ink, keep: bool, bold: bool) {
+    let plain: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == '`' {
+            let ticks = run_of(text, at, '`')
+            if closing(text, at + ticks, ticks) is .Some(end) {
+                out.push(text[plain..at], base)
+                if keep {
+                    out.push(text[at..at + ticks], .Faint)
+                    out.push(text[at + ticks..end], .Code)
+                    out.push(text[end..end + ticks], .Faint)
+                } else {
+                    out.push(code_inside(text, at + ticks, end), .Code)
+                }
+                at = end + ticks
+                plain = at
+            } else {
+                at += ticks
+            }
+        } else if bold && b == '*' && std.text.matches_at(text, at, "**") {
+            if bold_end(text, at + 2) is .Some(end) {
+                out.push(text[plain..at], base)
+                let inner: str = text[at + 2..end].clone()
+                marked(mut out, inner, .Bold, keep, false)
+                at = end + 2
+                plain = at
+            } else {
+                at += 2
+            }
+        } else {
+            at += 1
+        }
+    }
+    out.push(text[plain..], base)
+}
+
+priv fn run_of(text: str, at: u64, byte: u8) -> u64 {
+    let end = at
+    while end < text.len() && text.byte(end) == byte { end += 1 }
+    end - at
+}
+
+// Where the next run of exactly `ticks` backticks starts.
+priv fn closing(text: str, from: u64, ticks: u64) -> Option<u64> {
+    let at = from
+    while at < text.len() {
+        if text.byte(at) == '`' {
+            let found = run_of(text, at, '`')
+            if found == ticks { return .Some(at) }
+            at += found
+        } else {
+            at += 1
+        }
+    }
+    .None
+}
+
+// Markdown pads a span that starts or ends with a backtick by one space on each side.
+priv fn code_inside(text: str, from: u64, to: u64) -> str {
+    if to > from + 2 && text.byte(from) == ' ' && text.byte(to - 1) == ' ' {
+        return text[from + 1..to - 1].clone()
+    }
+    text[from..to].clone()
+}
+
+// Where the `**` that closes bold text starts. Stars inside code don't close it.
+priv fn bold_end(text: str, from: u64) -> Option<u64> {
+    if from >= text.len() || text.byte(from) == ' ' { return .None }
+    let at = from
+    while at < text.len() {
+        if text.byte(at) == '`' {
+            let ticks = run_of(text, at, '`')
+            at = if closing(text, at + ticks, ticks) is .Some(end) { end + ticks } else { at + ticks }
+        } else if at > from && std.text.matches_at(text, at, "**") && text.byte(at - 1) != ' ' {
+            return .Some(at)
+        } else {
+            at += 1
+        }
+    }
+    .None
+}

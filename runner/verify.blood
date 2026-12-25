@@ -1,0 +1,204 @@
+/// The maintainer's checks from docs/COURSE_FORMAT.md. Everything runs in scratch folders;
+/// the learner's files are only read, and only for `clean`.
+namespace learn.verify
+
+/// One Blood run and what it has to show.
+priv struct Work {
+    label: str
+    files: Vec<learn.workdir.File>
+    context: learn.outcome.Context
+    want: Want
+}
+
+priv enum Want {
+    /// `explained` names the explanation files there are.
+    Fails { expected: learn.course.Expected, explained: Vec<str> }
+    Passes
+    /// `blood check` without a diagnostic.
+    Clean
+    Caught { say: str }
+}
+
+priv struct Selection {
+    exercises: Vec<u64>
+    topics: Vec<u64>
+}
+
+/// Checks everything, or just the named exercises and topic folders. Returns 0 or 1.
+pub fn verify(c: learn.course.Course, names: Vec<str>, clean: bool) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let problems: u64 = 0
+    try {
+        verify_selected(c, names, clean, mut problems)?
+    } catch {
+        learn.course.Error { text } => {
+            say(text)
+            problems += 1
+        }
+    }
+    // Scratch left behind is only wasted space; the next run reuses it.
+    std.sys.Fs.remove_tree(c.abs(".learn-blood/verify")) ?? ()
+    if problems == 0 {
+        say("verify: no problems found.")
+        return 0
+    }
+    let noun = if problems == 1 { "problem" } else { "problems" }
+    say("verify: $problems $noun found.")
+    1
+}
+
+priv fn verify_selected(c: learn.course.Course, names: Vec<str>, clean: bool, mut problems: u64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio }
+    fails { learn.course.Error } {
+    let found: Vec<str> = []
+    let chosen = select(c, names, mut found)
+    let work: Vec<Work> = []
+    if names.is_empty() { course_problems(c, mut found)? }
+    for t in chosen.topics {
+        plan_readme(c, t, mut work, mut found)?
+    }
+    for i in chosen.exercises {
+        if exercise_problems(c, i, mut found)? { plan_exercise(c, i, mut work)? }
+    }
+    if clean { clean_problems(c, chosen.exercises, names.is_empty(), mut found)? }
+    for line in found {
+        say(line)
+        problems += 1
+    }
+    run_work(c, work, mut problems)?
+}
+
+priv fn select(c: learn.course.Course, names: Vec<str>, mut found: Vec<str>) -> Selection {
+    let exercises: Vec<u64> = []
+    let topics: Vec<u64> = []
+    if names.is_empty() {
+        for i in 0..c.exercises.len() { exercises.push(i) }
+        for t in 0..c.topics.len() { topics.push(t) }
+    }
+    for name in names {
+        if c.index_of(name) is .Some(i) {
+            if !exercises.contains(i) { exercises.push(i) }
+        } else if topic_index(c, name) is .Some(t) {
+            if !topics.contains(t) { topics.push(t) }
+            let first = c.topics[t].first
+            for i in first..first + c.topics[t].count {
+                if !exercises.contains(i) { exercises.push(i) }
+            }
+        } else {
+            found.push("$name: there is no exercise or topic with this name")
+        }
+    }
+    Selection { exercises, topics }
+}
+
+priv fn topic_index(c: learn.course.Course, dir: str) -> Option<u64> {
+    for t in 0..c.topics.len() {
+        if c.topics[t].dir == dir { return .Some(t) }
+    }
+    .None
+}
+
+priv fn plan_exercise(c: learn.course.Course, i: u64, mut work: Vec<Work>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    let label = c.slug(i)
+    let starter = learn.workdir.pristine(c, i)?
+    let solution = learn.workdir.files_from(c, i, "solution")?
+    let expected = c.exercises[i].expected.clone()
+    let explained = explanation_names(c)?
+    work.push(work_for(c, i, "$label starter", move starter, .Fails { expected, explained }))
+    work.push(work_for(c, i, "$label solution", solution.clone(), .Passes))
+    work.push(work_for(c, i, "$label solution", solution.clone(), .Clean))
+    for mutant in c.exercises[i].mutants {
+        // A `find` that isn't there exactly once is already reported.
+        if learn.check.mutate(solution, mutant) is .Some(files) {
+            work.push(work_for(c, i, "$label solution", files.clone(), .Caught { say: mutant.say.clone() }))
+        }
+    }
+}
+
+priv fn work_for(c: learn.course.Course, i: u64, label: str, move files: Vec<learn.workdir.File>, move want: Want) -> Work {
+    let context = learn.check.context_of(c, i, files)
+    Work { label: label.clone(), files, context, want }
+}
+
+priv fn judge(work: Work, output: std.sys.Output) -> Option<str> {
+    if work.want is .Clean { return check_problem(work.label, output, work.context) }
+    let seen = learn.outcome.from_blood(learn.check.ran_of(output), work.context)
+    judge_outcome(work.label, work.want, seen)
+}
+
+priv fn check_problem(label: str, output: std.sys.Output, context: learn.outcome.Context) -> Option<str> {
+    let .Some(found) = learn.outcome.check_diagnostics(output.stdout) else {
+        let failed = learn.outcome.tool_failed(learn.check.ran_of(output), context)
+        return .Some("$label: `blood check` gave no report:${under(failed.text)}")
+    }
+    if found.is_empty() { return .None }
+    let first = learn.outcome.diagnostic_text(found[0], context)
+    .Some("$label: `blood check` is not clean:${under(first)}")
+}
+
+priv fn judge_outcome(label: str, want: Want, seen: learn.outcome.Outcome) -> Option<str> {
+    if seen.kind is .ToolFailed { return .Some("$label: Blood could not run:${under(seen.text)}") }
+    if seen.kind is .NotFetched {
+        return .Some("$label: could not fetch the package it needs:${under(seen.text)}")
+    }
+    match want {
+        .Passes => {
+            if seen.kind is .Passed { return .None }
+            .Some("$label: does not pass:${under(seen.text)}")
+        }
+        .Fails { expected, explained } => {
+            if fails_as(expected, seen) {
+                // A code is checked without a run; how a test fails is only known now.
+                if !(expected is .Test) || explained.contains(seen.key) { return .None }
+                if seen.key == "" {
+                    return .Some("$label: fails in a way that has no explanation:${under(seen.text)}")
+                }
+                return .Some("$label: course/explanations/${seen.key}.md is missing, and this is how the starter fails")
+            }
+            let got = if seen.kind is .Passed { "it passes" } else { "got:${under(seen.text)}" }
+            .Some("$label: should fail with ${describe(expected)}, but $got")
+        }
+        .Caught { say } => match seen.kind {
+            .Passed => .Some("$label: its tests don't notice the mutant \"$say\""),
+            .Compile => .Some("$label: the mutant \"$say\" doesn't compile:${under(seen.text)}"),
+            _ => .None,
+        },
+        .Clean => .None,
+    }
+}
+
+priv fn fails_as(expected: learn.course.Expected, seen: learn.outcome.Outcome) -> bool {
+    match expected {
+        .Compile { code } => seen.kind is .Compile && seen.code == code,
+        .Test => seen.kind is .Test,
+        .Trap { code } => seen.kind is .Trap && seen.code == code,
+    }
+}
+
+priv fn describe(expected: learn.course.Expected) -> str {
+    match expected {
+        .Compile { code } => "the compile error $code",
+        .Test => "a failing test",
+        .Trap { code } => "the trap $code",
+    }
+}
+
+/// A whole message, indented under its problem line: the source line and values matter.
+priv fn under(text: str) -> str {
+    let out: str = ""
+    for line in text.lines() {
+        out.push("\n")
+        if line != "" {
+            out.push("    ")
+            out.push(line)
+        }
+    }
+    out
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } {
+    let out = "$line\n"
+    // Nothing to do if nobody is reading any more.
+    std.sys.Stdio.write_out(out) ?? ()
+}

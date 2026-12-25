@@ -1,0 +1,29 @@
+// variables1: Names made with `let`
+//
+// `let` gives a value a name, and later lines use the name:
+//     let width = 4
+//     let area = width * width
+//
+// A name exists only from its `let` line downwards, so no line can ever read a value that has
+// not been made yet. Using a name where it does not exist is refused with `unbound_name`,
+// followed by the name in question.
+//
+// Your task: `bill` should return the price of the food for every guest, plus a service
+// charge of 2 per guest.
+
+namespace variables1
+
+fn bill(price: u64, guests: u64) -> u64 {
+    let food = price * guests
+    let total = food + service
+    let service = guests * 2
+    total
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "food and service for the table" {
+    assert bill(15, 2) == 34
+    assert bill(20, 1) == 22
+    assert bill(30, 0) == 0
+}

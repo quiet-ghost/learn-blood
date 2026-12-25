@@ -1,0 +1,30 @@
+{
+  "title": "Services",
+  "guide": "effects",
+  "exercises": [
+    { "name": "services1", "concept": "needs", "fails": "compile:service_wiring" },
+    {
+      "name": "services2",
+      "concept": "provide and a clock that stands still",
+      "fails": "compile:service_wiring",
+      "tests": "learner",
+      "mutants": [
+        {
+          "find": ">= 360",
+          "replace": "> 360",
+          "say": "the egg is not ready at exactly six minutes"
+        },
+        { "find": ">= 360", "replace": ">= 300", "say": "the egg comes out after five minutes" },
+        {
+          "find": "/ 1_000_000_000",
+          "replace": "/ 1_000_000",
+          "say": "milliseconds are counted as seconds"
+        }
+      ]
+    },
+    { "name": "services3", "concept": "your own service and layer", "fails": "compile:unbound_name" },
+    { "name": "services4", "concept": "files in memory", "fails": "test" },
+    { "name": "services5", "concept": "a layer around a layer", "fails": "compile:typed_hole" },
+    { "name": "services6", "concept": "testing printed output", "fails": "compile:unbound_name" }
+  ]
+}

@@ -1,0 +1,56 @@
+// failures7: defer
+//
+// Some things must happen however a function ends: a door shut, a lamp switched off. A failure
+// leaves the function at once, so lines further down never run.
+//
+// `defer` puts an action aside and runs it when the block it is written in is left, whether
+// that block finishes, returns early or fails. In a function's outermost block, this is the
+// end of the function:
+//     lamp.push("on")
+//     defer lamp.push("off")
+//     // any amount of work, including calls with `?`
+// Several deferred actions run last first.
+//
+// Your task: a garden pump uses 5 litres a minute. Make sure `water` closes the valve every
+// time it has opened it. The log records what the valve and pump did, in order.
+
+namespace failures7
+
+@derive(Copy, Show)
+enum PumpError { TankLow, TooLong }
+
+fn water(mut log: Vec<str>, tank: u64, minutes: u64) -> u64 fails { PumpError } {
+    log.push("valve open")
+    // Registered as soon as the valve is open, so every way out closes it.
+    defer log.push("valve closed")
+    if minutes > 30 {
+        fail PumpError.TooLong
+    }
+    let litres = minutes * 5
+    if litres > tank {
+        fail PumpError.TankLow
+    }
+    log.push("pumping")
+    tank - litres
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a normal watering" {
+    let log: Vec<str> = []
+    assert water(mut log, 100, 10)? == 50
+    // `join` makes one string of the log, so that a failure shows all of it.
+    assert std.text.join(log, ", ") == "valve open, pumping, valve closed"
+}
+
+test "the valve closes when the tank is too low" {
+    let log: Vec<str> = []
+    assert (water(mut log, 20, 10) ?? 999) == 999
+    assert std.text.join(log, ", ") == "valve open, valve closed"
+}
+
+test "the valve closes when the time is too long" {
+    let log: Vec<str> = []
+    assert (water(mut log, 500, 45) ?? 999) == 999
+    assert std.text.join(log, ", ") == "valve open, valve closed"
+}

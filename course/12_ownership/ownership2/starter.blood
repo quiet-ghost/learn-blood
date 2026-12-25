@@ -1,0 +1,42 @@
+// ownership2: `mut` parameters
+//
+// A plain parameter is for reading only, so lending a value can't change it behind your back.
+// To let a function change the caller's value, write `mut` on the parameter and at the call.
+//     fn refill(mut tank: Tank) { tank.litres = 50 }
+//     refill(mut car_tank)
+// The word at the call shows a reader what may change without opening the function. Nothing is
+// copied: the function works on the caller's own value.
+//
+// Your task: a market stall rings every sale into its till. Get both sales into the closing
+// line.
+
+namespace ownership2
+
+struct Till {
+    stall: str,
+    total: u64,
+    sales: u64,
+}
+
+fn ring_up(till: Till, price: u64) {
+    till.total += price
+    till.sales += 1
+}
+
+fn closing_line(first: u64, second: u64) -> str {
+    let till = Till { stall: "Fruit", total: 0, sales: 0 }
+    ring_up(till, first)
+    ring_up(till, second)
+    "${till.stall}: ${till.sales} sales, ${till.total} coins"
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the closing line counts both sales" {
+    assert closing_line(3, 4) == "Fruit: 2 sales, 7 coins"
+    assert closing_line(250, 1) == "Fruit: 2 sales, 251 coins"
+}
+
+test "free samples still count as sales" {
+    assert closing_line(0, 0) == "Fruit: 2 sales, 0 coins"
+}

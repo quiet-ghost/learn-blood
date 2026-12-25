@@ -1,0 +1,112 @@
+// capstone1: A log summary
+//
+// The first of four small programs that use the whole course. A web server writes one line
+// per request: the method, the path, the status code and the milliseconds it took, with
+// single spaces between them:
+//     GET /menu 200 12
+// `summarize` reads a whole log and reports on it. A status of 500 or more is an error.
+// A line that does not have this shape stops the summary with `BadLine`, which carries the
+// line's number, counting from 1. Empty lines are skipped, but they are still counted.
+// The log comes from outside the program, so a line can hold anything. Guessing at a broken
+// one would give a report that looks right and is not.
+//
+// Your task: write the three functions marked TODO. The stubs compile, so you can do one at
+// a time. Each test is named after the TODO it checks.
+
+namespace capstone1
+
+@derive(Copy, Eq, Show)
+struct BadLine { number: u64 }
+
+struct Request {
+    path: str
+    status: u64
+    millis: u64
+}
+
+struct Summary {
+    requests: u64 = 0
+    errors: u64 = 0
+    slowest_millis: u64 = 0
+    hits: Map<str, u64>
+}
+
+// TODO 1: take one line apart. Fail with `BadLine { number }` unless it has exactly four
+// parts and the last two are whole numbers.
+fn parse_line(line: str, number: u64) -> Request fails { BadLine } {
+    fail BadLine { number }
+}
+
+// TODO 2: add one request to the summary: the count, the errors, the slowest time, and one
+// more hit for its path.
+fn record(mut summary: Summary, request: Request) {
+}
+
+// TODO 3: the path with the most hits. When two are level, the one seen first. With no
+// hits at all, the empty string.
+fn busiest(hits: Map<str, u64>) -> str {
+    ""
+}
+
+/// The whole log as one line of text.
+fn summarize(log: str) -> str fails { BadLine } {
+    let summary = Summary { hits: Map.new<str, u64>() }
+    let lines = log.lines()
+    for i in 0..lines.len() {
+        if !lines[i].is_empty() {
+            let request = parse_line(lines[i], i + 1)?
+            record(mut summary, request)
+        }
+    }
+    let counts = "${summary.requests} requests, ${summary.errors} errors"
+    "$counts, slowest ${summary.slowest_millis} ms, busiest ${busiest(summary.hits)}"
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+priv fn rejected_at(log: str) -> u64 {
+    try {
+        let _ = summarize(log)?
+        0
+    } catch {
+        BadLine { number } => number
+    }
+}
+
+test "TODO 1: a line is taken apart" {
+    let request = parse_line("POST /order 201 40", 1)?
+    assert request.path == "/order"
+    assert request.status == 201
+    assert request.millis == 40
+}
+
+test "TODO 1: a bad line is reported by its number" {
+    assert rejected_at("GET /menu 200") == 1
+    assert rejected_at("GET /menu 200 12 extra") == 1
+    assert rejected_at("GET /menu 200 12\n\nGET /menu 200 fast") == 3
+}
+
+test "TODO 2: requests are counted" {
+    let summary = Summary { hits: Map.new<str, u64>() }
+    record(mut summary, Request { path: "/menu", status: 499, millis: 30 })
+    record(mut summary, Request { path: "/menu", status: 500, millis: 12 })
+    assert summary.requests == 2
+    assert summary.errors == 1
+    assert summary.slowest_millis == 30
+    assert (summary.hits.get("/menu") ?? 0) == 2
+}
+
+test "TODO 3: the busiest path" {
+    let hits = Map.new<str, u64>()
+    assert busiest(hits) == ""
+    hits.insert("/menu", 2)
+    hits.insert("/cart", 5)
+    hits.insert("/order", 5)
+    assert busiest(hits) == "/cart"
+}
+
+test "whole program: a log is summed up" {
+    let log = "GET /menu 200 12\nGET /cart 503 30\nPOST /cart 201 44\nGET /menu 599 9"
+    assert summarize(log)? == "4 requests, 2 errors, slowest 44 ms, busiest /menu"
+    assert summarize("")? == "0 requests, 0 errors, slowest 0 ms, busiest "
+}

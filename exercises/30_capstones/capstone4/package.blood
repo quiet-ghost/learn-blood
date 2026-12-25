@@ -1,0 +1,6 @@
+Package {
+    name: "capstone4",
+    caps: [],
+    test_deps: [Dep { name: "verify", source: .Blood }],
+    toolchain: "0.0.23",
+}

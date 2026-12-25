@@ -1,0 +1,7 @@
+{
+  "title": "Quiz: services",
+  "guide": "effects",
+  "exercises": [
+    { "name": "quiz4", "concept": "derives, services and files together", "fails": "compile:unbound_name" }
+  ]
+}

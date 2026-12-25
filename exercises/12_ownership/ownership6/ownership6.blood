@@ -1,0 +1,32 @@
+// ownership6: Views
+//
+// A view is a borrow that you keep in a name. A slice of text is one: it copies nothing and
+// looks at the text where it lies.
+//     let area = phone_number[0..3]
+// Changing the text while a view of it is still in use is refused with `live_view`. Text that
+// grows may be moved to a bigger piece of memory, and the view would be left looking at the
+// old one. A view ends after its last use, and then you may write again. To keep the piece
+// for longer, take a copy of your own: `phone_number[0..3].clone()`.
+//
+// Your task: a chat room extends a name into a join message, and shows the name's first letter
+// in front of it. Get `join_notice` accepted.
+
+namespace ownership6
+
+fn join_notice(name: str) -> str {
+    let message = "$name"
+    let initial = message[0..1]
+    message.push(" joined")
+    "[$initial] $message"
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the notice starts with the initial" {
+    assert join_notice("Mina") == "[M] Mina joined"
+    assert join_notice("theodora_the_second_of_her_name") == "[t] theodora_the_second_of_her_name joined"
+}
+
+test "a name of one letter" {
+    assert join_notice("Q") == "[Q] Q joined"
+}

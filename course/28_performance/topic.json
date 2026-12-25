@@ -1,0 +1,21 @@
+{
+  "title": "Performance",
+  "guide": "perf",
+  "exercises": [
+    {
+      "name": "performance1",
+      "concept": "hidden clones and budgets",
+      "fails": "trap:heap_budget_exceeded"
+    },
+    {
+      "name": "performance2",
+      "concept": "reusing buffers",
+      "fails": "trap:heap_budget_exceeded"
+    },
+    {
+      "name": "performance3",
+      "concept": "@overflow(wrap) for a hash",
+      "fails": "trap:integer_overflow"
+    }
+  ]
+}

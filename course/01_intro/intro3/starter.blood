@@ -1,0 +1,28 @@
+// intro3: Typed holes
+//
+// `?1: u64` is a typed hole: it stands for code that is still missing, and says what type the
+// value must have. The number after `?` only tells holes apart. For example:
+//     fn perimeter(side: u64) -> u64 { ?1: u64 }
+// So you can lay out a program first, ask Blood what each gap needs, and fill them in later.
+//
+// A test that uses a function with a hole in it is refused with `typed_hole`. The error shows
+// the type that is needed, after a name of Blood's own such as `$h0`, then lists the names you
+// can use at that spot. `borrow side : u64` means that you can read `side`, which is a `u64`.
+//
+// Your task: a running watch shows minutes and seconds. Replace the hole, `?1: u64`, so that
+// `total_seconds` returns the whole time in seconds.
+
+namespace intro3
+
+fn total_seconds(minutes: u64, seconds: u64) -> u64 {
+    ?1: u64
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "time on the watch in seconds" {
+    assert total_seconds(0, 0) == 0
+    assert total_seconds(0, 59) == 59
+    assert total_seconds(1, 0) == 60
+    assert total_seconds(2, 5) == 125
+}

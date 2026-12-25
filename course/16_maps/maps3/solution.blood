@@ -1,0 +1,54 @@
+// maps3: Sets, and walking a map
+//
+// A `Set` holds each value once, so you never have to search for duplicates yourself. Adding
+// one that is already there changes nothing:
+//     let colours: Set<str> = Set.new()
+//     colours.insert("red")
+//     colours.insert("red")       // still one colour
+// `len()` counts what is in it, and `contains("red")` asks about one value.
+//
+// To go through a `Map`, hand `for_each` a closure that takes a key and its value. Entries
+// come in the order their keys were first inserted, as long as nothing has been removed:
+//     stock.for_each { item, count => total += count }
+//
+// Your task: a gym notes a name at every visit. Write `people`, the number of different names
+// in the list, and `regulars`, the names with at least `at_least` visits.
+
+namespace maps3
+
+fn people(names: Vec<str>) -> u64 {
+    let seen: Set<str> = Set.new()
+    for name in names {
+        seen.insert(name.clone())
+    }
+    seen.len()
+}
+
+fn regulars(visits: Map<str, u64>, at_least: u64) -> Vec<str> {
+    let found: Vec<str> = []
+    visits.for_each { name, count =>
+        if count >= at_least {
+            found.push(name.clone())
+        }
+    }
+    found
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "each person is counted once" {
+    assert people(["Ana", "Bo", "Ana", "Cy", "Ana"]) == 3
+    assert people(["Bo", "Bo"]) == 1
+    assert people([]) == 0
+}
+
+test "regulars in the order they joined" {
+    let visits: Map<str, u64> = Map.new()
+    visits.insert("Dee", 5)
+    visits.insert("Bo", 1)
+    visits.insert("Ana", 3)
+    // `join` makes one string of a list, so that a failure shows the whole of it.
+    assert std.text.join(regulars(visits, 3), " ") == "Dee Ana"
+    assert std.text.join(regulars(visits, 1), " ") == "Dee Bo Ana"
+    assert regulars(visits, 6).len() == 0
+}

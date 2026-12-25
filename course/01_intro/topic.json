@@ -1,0 +1,21 @@
+{
+  "title": "Getting started",
+  "guide": "overview",
+  "exercises": [
+    {
+      "name": "intro1",
+      "concept": "read, edit, save",
+      "fails": "test"
+    },
+    {
+      "name": "intro2",
+      "concept": "reading a compile error",
+      "fails": "compile:type_mismatch"
+    },
+    {
+      "name": "intro3",
+      "concept": "typed holes",
+      "fails": "compile:typed_hole"
+    }
+  ]
+}

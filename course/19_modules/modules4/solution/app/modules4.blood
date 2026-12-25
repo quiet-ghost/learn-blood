@@ -1,0 +1,31 @@
+// modules4: Two packages
+//
+// A package is a folder with a `package.blood` file that names it. A workspace is a set of
+// packages listed in `workspace.blood`. Packages let several programs share one piece of code.
+// A package names the others it uses in `deps`, in its own `package.blood`:
+//     Package { name: "board", caps: [], deps: [Dep { name: "bell" }] }
+// Then it can use what they mark `pub`. Without that entry, methods on their types are not
+// found. (`caps: []` says the package may not touch files, the network or anything else
+// outside the program.)
+//
+// This exercise has several files, all in its folder:
+//     workspace.blood, app/package.blood, app/modules4.blood,
+//     shipping/package.blood, shipping/shipping.blood
+//
+// Your task: the shop's checkout asks a `shipping` parcel what it costs to send. Let the shop
+// use that package.
+
+namespace modules4
+
+fn checkout(goods: u64, kilos: u64) -> u64 {
+    let parcel = shipping.Parcel { kilos }
+    goods + parcel.cost()
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "goods plus delivery" {
+    assert checkout(20, 1) == 25
+    assert checkout(20, 5) == 31
+    assert checkout(100, 0) == 100
+}

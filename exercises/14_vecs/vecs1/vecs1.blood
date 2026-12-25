@@ -1,0 +1,43 @@
+// vecs1: Vectors
+//
+// A `Vec<T>` is a list that can grow, holding values of one type: use it when you only learn
+// while running how many there will be. It frees its own memory. Start an empty one with `[]`
+// and a written type, add to the end with `push`, and count the items with `len()`.
+//     let names: Vec<str> = []
+//     names.push("Ada")
+//     let first = names[0]
+// Positions count from 0, so the last item is at `len() - 1`. A list can also be written out:
+// `let sizes: Vec<u64> = [36, 38, 40]`.
+//
+// Your task: a cinema booking is a row of neighbouring seats. Fill in both holes.
+
+namespace vecs1
+
+fn booking(first: u64, count: u64) -> Vec<u64> {
+    let seats: Vec<u64> = []
+    for i in 0..count {
+        seats.push(?1: u64)
+    }
+    seats
+}
+
+fn last_seat(seats: Vec<u64>) -> u64 {
+    seats[?2: u64]
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a booking lists neighbouring seats" {
+    let seats = booking(4, 3)
+    assert seats.len() == 3
+    assert seats[0] == 4
+    assert seats[1] == 5
+    assert seats[2] == 6
+    assert booking(9, 0).len() == 0
+}
+
+test "the last seat of a booking" {
+    assert last_seat(booking(4, 3)) == 6
+    assert last_seat(booking(20, 1)) == 20
+    assert last_seat([7, 2, 11]) == 11
+}

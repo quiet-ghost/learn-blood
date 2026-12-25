@@ -1,0 +1,28 @@
+// numbers1: Whole numbers of different sizes
+//
+// `u8`, `u16`, `u32` and `u64` all hold whole numbers from zero up, with more or less room.
+// They are different types: the two sides of `+` or `*` must have the same one, and Blood
+// does not convert between them by itself. A value therefore never slips into a type with less
+// room, or one that can't hold its sign, without you having asked for it.
+//
+// A number in the code can carry its type as a suffix: `5u8` is a `u8` and `5u64` is a `u64`.
+// A number with no suffix takes its type from what it meets.
+//
+// Your task: a warehouse counts bottles: full crates of 24, plus the loose ones. Get `bottles`
+// accepted.
+
+namespace numbers1
+
+fn bottles(crates: u64, loose: u64) -> u64 {
+    let per_crate = 24u32
+    crates * per_crate + loose
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "bottles in crates and loose" {
+    assert bottles(0, 5) == 5
+    assert bottles(1, 0) == 24
+    assert bottles(10, 7) == 247
+    assert bottles(0, 0) == 0
+}

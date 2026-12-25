@@ -1,0 +1,3 @@
+# Keeps solutions out of file pickers and searches, so you find the file to edit in exercises/.
+# Maintainers: search course/ with `rg --no-ignore-dot` or `fd --no-ignore`.
+course/

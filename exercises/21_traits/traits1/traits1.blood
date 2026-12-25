@@ -1,0 +1,52 @@
+// traits1: Define and implement a trait
+//
+// A trait names something that several types can do, so that code can ask for the ability
+// without caring which type has it, and new types can join later. It lists functions without
+// bodies, and `Self` stands for whichever type implements it:
+//     trait Area {
+//         fn area(shape: Self) -> u64;
+//     }
+// An `impl` block writes those functions for one type:
+//     impl Area for Square {
+//         fn area(s: Square) -> u64 { s.side * s.side }
+//     }
+// Then `square.area()` calls it.
+//
+// Your task: everything on a library shelf has a spine label. Books have theirs. Give films
+// one too: the title, a space, then the running time, as in `Heat (170 min)`.
+
+namespace traits1
+
+trait Label {
+    fn label(item: Self) -> str;
+}
+
+struct Book {
+    title: str
+    author: str
+}
+
+struct Film {
+    title: str
+    minutes: u64
+}
+
+impl Label for Book {
+    fn label(book: Book) -> str {
+        "${book.title} by ${book.author}"
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a book's label" {
+    let book = Book { title: "Emma", author: "Austen" }
+    assert book.label() == "Emma by Austen"
+}
+
+test "a film's label" {
+    let heat = Film { title: "Heat", minutes: 170 }
+    assert heat.label() == "Heat (170 min)"
+    let short = Film { title: "Dawn", minutes: 8 }
+    assert short.label() == "Dawn (8 min)"
+}

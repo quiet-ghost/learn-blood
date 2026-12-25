@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The pin is read from the manifest, so a new Blood version needs no change here.
+      - name: Install the pinned Blood
+        run: |
+          version=$(sed -n 's/.*toolchain:[^"]*"\([^"]*\)".*/\1/p' runner/package.blood)
+          test -n "$version"
+          curl -fsSL -o "$RUNNER_TEMP/install.sh" \
+            "https://github.com/anomalyco/blood/raw/v$version/tools/install/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$version"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Check the runner
+        working-directory: runner
+        run: |
+          blood --version
+          blood check
+          blood lint
+          blood test
+
+      - name: Check the course
+        run: ./learn-blood verify --clean
+
+      # The runner syncs before every command, which would hide a file that was never committed.
+      - name: Check that exercises/ is complete
+        run: test -z "$(git status --porcelain -- exercises | tee /dev/stderr)"

@@ -1,0 +1,21 @@
+{
+  "title": "Closures",
+  "guide": "language",
+  "exercises": [
+    {
+      "name": "closures1",
+      "concept": "filter and map",
+      "fails": "compile:type_mismatch"
+    },
+    {
+      "name": "closures2",
+      "concept": "a function that takes a closure",
+      "fails": "compile:unbound_name"
+    },
+    {
+      "name": "closures3",
+      "concept": "sorting and folding",
+      "fails": "compile:typed_hole"
+    }
+  ]
+}

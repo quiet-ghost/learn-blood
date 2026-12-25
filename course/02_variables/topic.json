@@ -1,0 +1,26 @@
+{
+  "title": "Variables",
+  "guide": "language",
+  "exercises": [
+    {
+      "name": "variables1",
+      "concept": "let and names",
+      "fails": "compile:unbound_name"
+    },
+    {
+      "name": "variables2",
+      "concept": "changing a local",
+      "fails": "test"
+    },
+    {
+      "name": "variables3",
+      "concept": "type annotations",
+      "fails": "compile:untyped_literal"
+    },
+    {
+      "name": "variables4",
+      "concept": "const",
+      "fails": "compile:unbound_name"
+    }
+  ]
+}

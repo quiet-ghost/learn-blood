@@ -1,0 +1,63 @@
+// failures6: Keeping a failure as a value
+//
+// `try` in front of a call, with no `catch`, does not stop on a failure. It gives a
+// `Result<T, E>`: `.Ok(value)` when the call worked, `.Err(error)` when it failed.
+//     let outcome = try pour(cups, true)
+//     match outcome {
+//         .Ok(millilitres) => millilitres,
+//         .Err(_) => 0,
+//     }
+// `?` gives up at the first failure. A `Result` lets you carry on, so that one bad line among
+// many doesn't cost you all the others, and you still know which one it was.
+//
+// Your task: `read_all` should return one result for every line of a sensor log, good or bad.
+// Then write `total`, which adds up the good readings.
+
+namespace failures6
+
+@derive(Copy, Eq, Show)
+enum ReadingError { Blank, Garbled }
+
+fn read_line(line: str) -> u64 fails { ReadingError } {
+    if line.is_empty() {
+        fail ReadingError.Blank
+    }
+    try {
+        std.num.parse_u64(line)?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail ReadingError.Garbled,
+    }
+}
+
+fn read_all(lines: Vec<str>) -> Vec<Result<u64, ReadingError>> {
+    let results: Vec<Result<u64, ReadingError>> = []
+    for line in lines {
+        results.push(try read_line(line))
+    }
+    results
+}
+
+fn total(results: Vec<Result<u64, ReadingError>>) -> u64 {
+    let sum: u64 = 0
+    for result in results {
+        match result {
+            .Ok(value) => sum += value,
+            .Err(_) => (),
+        }
+    }
+    sum
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "one result for every line" {
+    let results = read_all(["12", "", "7x", "30"])
+    assert results == [.Ok(12), .Err(.Blank), .Err(.Garbled), .Ok(30)]
+    assert read_all([]).len() == 0
+}
+
+test "only good readings are added" {
+    assert total(read_all(["12", "", "7x", "30"])) == 42
+    assert total(read_all(["", "?"])) == 0
+    assert total(read_all([])) == 0
+}

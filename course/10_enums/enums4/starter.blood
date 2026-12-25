@@ -1,0 +1,57 @@
+// enums4: Matching two things at once
+//
+// Put two values in brackets and `match` looks at both. Each pattern is then a pair, and `_`
+// stands for "any":
+//     match (door, key_turned) {
+//         (.Closed, true) => .Locked,
+//         (.Locked, true) => .Closed,
+//         (_, false) => door,
+//         (.Open, true) => .Open,
+//     }
+// This suits a state machine, where the state now and what just happened give the next state:
+// the rules sit in one table, and Blood refuses it if a combination has no arm.
+//
+// Your task: a music player has a play/pause button and a stop button. Write `press`.
+// Play/pause starts a stopped or paused player and pauses a playing one. Stop stops the
+// player, whatever it was doing.
+
+namespace enums4
+
+@derive(Copy, Eq, Show)
+enum Player {
+    Stopped,
+    Playing,
+    Paused,
+}
+
+@derive(Copy, Eq, Show)
+enum Button {
+    PlayPause,
+    Stop,
+}
+
+fn press(player: Player, button: Button) -> Player {
+    ?1: Player
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "play and pause take turns" {
+    assert press(.Stopped, .PlayPause) == .Playing
+    assert press(.Playing, .PlayPause) == .Paused
+    assert press(.Paused, .PlayPause) == .Playing
+}
+
+test "stop works from every state" {
+    assert press(.Playing, .Stop) == .Stopped
+    assert press(.Paused, .Stop) == .Stopped
+    assert press(.Stopped, .Stop) == .Stopped
+}
+
+test "several presses in a row" {
+    let player = press(.Stopped, .PlayPause)
+    player = press(player, .PlayPause)
+    assert player == .Paused
+    player = press(player, .Stop)
+    assert player == .Stopped
+}

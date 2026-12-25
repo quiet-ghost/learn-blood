@@ -1,0 +1,41 @@
+// failures3: Falling back to a default
+//
+// Some failures have a sensible answer: a setting that can't be read should not stop a server.
+// `??` after a call that can fail gives another value to use instead, like the default you
+// used with an `Option`:
+//     let millilitres = pour(wanted, true) ?? 0
+// Several can be chained: `first ?? second ?? 0` tries each in turn.
+//
+// `std.num.parse_u64(text)` reads a number from text. It fails when the text isn't a number,
+// or is one too big for a `u64`.
+//
+// Your task: a server reads its settings from text, and neither function may fail. `port`
+// should give 8080 when the text is no number. `wait_seconds` should use the user's own
+// setting, else the shared one, else 30.
+
+namespace failures3
+
+fn port(text: str) -> u64 {
+    std.num.parse_u64(text) ?? 8080
+}
+
+fn wait_seconds(own: str, shared: str) -> u64 {
+    std.num.parse_u64(own) ?? std.num.parse_u64(shared) ?? 30
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the port, or 8080" {
+    assert port("3000") == 3000
+    assert port("0") == 0
+    assert port("") == 8080
+    assert port("eighty") == 8080
+    assert port("99999999999999999999") == 8080
+}
+
+test "own setting, then shared, then 30" {
+    assert wait_seconds("5", "60") == 5
+    assert wait_seconds("", "60") == 60
+    assert wait_seconds("soon", "") == 30
+    assert wait_seconds("", "") == 30
+}

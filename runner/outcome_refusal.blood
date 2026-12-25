@@ -1,0 +1,282 @@
+/// Why Blood refused the code: one refusal may hold several diagnostics, each with a
+/// message, `-->` blocks, notes and hints.
+namespace learn.outcome
+
+/// Sorts a diagnostic without a position after all others.
+priv const NOWHERE: u64 = 1_000_000
+
+priv struct Diagnostic {
+    /// "" when Blood gives none.
+    code: str
+    /// A stage of Blood refused the code; otherwise it is something else, such as a package
+    /// that can't be used.
+    staged: bool
+    text: str
+    /// File (the exercise file first), line and column.
+    at: (u64, u64, u64)
+}
+
+/// The blocks already shown under one message.
+priv struct Shown {
+    positions: Vec<str>
+    sources: Vec<str>
+}
+
+/// Every diagnostic once, in the order of the files.
+priv fn diagnostics_of(whys: Vec<str>, context: Context) -> Vec<Diagnostic> {
+    let found: Vec<Diagnostic> = []
+    // Blood repeats a refusal for every test that reaches it.
+    let texts: Vec<str> = []
+    for why in whys {
+        for part in split_stages(why) {
+            let diagnostic = diagnostic_of(part, context)
+            if !texts.contains(diagnostic.text) {
+                texts.push(diagnostic.text.clone())
+                found.push(diagnostic)
+            }
+        }
+    }
+    found.sort_by_key { d => d.at }
+    found
+}
+
+priv fn joined(diagnostics: Vec<Diagnostic>) -> str {
+    let texts: Vec<str> = []
+    for diagnostic in diagnostics {
+        texts.push(diagnostic.text.clone())
+    }
+    std.text.join(texts, "\n\n")
+}
+
+priv fn refusal_text(why: str, context: Context) -> str {
+    joined(diagnostics_of([why.clone()], context))
+}
+
+/// A new diagnostic starts at every line that opens with a stage and a refusal.
+priv fn split_stages(why: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let current: Vec<str> = []
+    for line in why.split("\n") {
+        if stage_length(line) > 0 && !current.is_empty() {
+            parts.push(std.text.join(current, "\n"))
+            current = []
+        }
+        current.push(line.clone())
+    }
+    parts.push(std.text.join(current, "\n"))
+    parts
+}
+
+/// The length of the `[stage] ` that opens `text`, 0 if it opens no diagnostic.
+priv fn stage_length(text: str) -> u64 {
+    if !text.starts_with("[") { return 0 }
+    let tail: str = text[1..].clone()
+    let stage = code_word(tail)
+    let opening = "[$stage] "
+    if stage == "" || !text.starts_with(opening) { return 0 }
+    opening.len()
+}
+
+priv fn diagnostic_of(part: str, context: Context) -> Diagnostic {
+    let body: str = part.trim_view().to_owned()
+    let lines = body.split("\n")
+    let end: u64 = 0
+    while end < lines.len() && !is_arrow(lines[end]) && !lines[end].starts_with(" at ") { end += 1 }
+    let message: str = ""
+    for i in 0..end {
+        if i > 0 { message.push("\n") }
+        message.push(lines[i])
+    }
+    let stage = stage_length(message)
+    let staged = stage > 0
+    let said: str = message[stage..].clone()
+    // Without a stage the first word is just a word, like the `package` of `package.lock`.
+    let rejected = staged && said.starts_with("rejected ")
+    let cut = if rejected { stage + "rejected ".len() } else { stage }
+    let unstaged: str = message[cut..].clone()
+    // `unsupported` stays in the message: it is the code. Other refusals have none.
+    let code: str = if rejected {
+        code_word(unstaged)
+    } else if staged && said.starts_with("unsupported ") {
+        "unsupported"
+    } else {
+        ""
+    }
+    let head = drop_expr(unstaged)
+    let label: str = ""
+    let position: str = ""
+    // Only a block right below the message repeats its position.
+    if end < lines.len() && is_arrow(lines[end]) {
+        position = arrow_position(lines[end])
+        if location_span(head) is .Some(span) {
+            label = head[span.1..].clone()
+            let before: str = head[0..span.0 - 4].clone()
+            head = before
+        }
+    } else if location_span(head) is .Some(span) {
+        let written: str = head[span.0..span.1].clone()
+        position = written
+    }
+    head = cut_definition(drop_internal_site(head), context.name)
+    let below = under_message(lines, end)
+    let text = drop_hashes(rewrite_paths("$head$label$below", context))
+    Diagnostic { code, staged, text, at: order_of(position, context) }
+}
+
+/// Without the source at hand, Blood puts its own number for the place into an
+/// `unsupported` or `needs callee` message: ` at expression 12` or ` at 40..52`.
+priv fn drop_internal_site(head: str) -> str {
+    if !head.starts_with("unsupported ") && !head.starts_with("needs callee ") { return head.clone() }
+    let from: u64 = 0
+    while (try head.find_from(" at ", from)).ok() is .Some(at) {
+        from = at + 4
+        let rest: str = head[from..].clone()
+        let start = if rest.starts_with("expression ") { from + "expression ".len() } else { from }
+        let end = start
+        while end < head.len() && (is_digit(head.byte(end)) || head.byte(end) == '.') { end += 1 }
+        let number: str = head[start..end].clone()
+        // A bare number after "at" may be part of the sentence; a span may not.
+        if number == "" || (start == from && !number.contains("..")) { continue }
+        return "${head[0..at]}${head[end..]}"
+    }
+    head.clone()
+}
+
+/// The blocks, notes and hints under a message. A note's block that only repeats one
+/// already shown is left out.
+priv fn under_message(lines: Vec<str>, start: u64) -> str {
+    let out: str = ""
+    let shown = Shown { positions: [], sources: [] }
+    let i = start
+    while i < lines.len() {
+        if is_arrow(lines[i]) {
+            let end = block_end(lines, i)
+            out.push("\n${block_text(lines, i, end)}")
+            remember(mut shown, lines, i, end)
+            i = end
+            continue
+        }
+        if !lines[i].starts_with(" at ") {
+            out.push("\n${lines[i]}")
+            i += 1
+            continue
+        }
+        let note = drop_expr(lines[i])
+        let position = note_position(note)
+        if position == "" {
+            out.push("\n$note")
+            i += 1
+            continue
+        }
+        let said: str = note[6 + position.len()..].clone()
+        if i + 1 < lines.len() && is_arrow(lines[i + 1]) {
+            let end = block_end(lines, i + 1)
+            if repeats(shown, lines, i + 1, end) {
+                out.push("\nnote: $said${column_hint(shown, position)}")
+            } else {
+                out.push("\nnote: $said\n${block_text(lines, i + 1, end)}")
+                remember(mut shown, lines, i + 1, end)
+            }
+            i = end
+        } else {
+            if shown.positions.contains(position) || column_hint(shown, position) != "" {
+                out.push("\nnote: $said${column_hint(shown, position)}")
+            } else {
+                out.push("\n$note")
+            }
+            i += 1
+        }
+    }
+    out
+}
+
+/// For a note on a line that is shown, but at another column.
+priv fn column_hint(shown: Shown, position: str) -> str {
+    if shown.positions.contains(position) { return "" }
+    let .Some(colon) = last_find(position, ":") else { return "" }
+    let line: str = position[0..colon + 1].clone()
+    for other in shown.positions {
+        if other.starts_with(line) { return " (column ${position[colon + 1..]})" }
+    }
+    ""
+}
+
+priv fn repeats(shown: Shown, lines: Vec<str>, arrow: u64, end: u64) -> bool {
+    if shown.positions.contains(arrow_position(lines[arrow])) { return true }
+    end > arrow + 1 && shown.sources.contains(source_of(lines, arrow, end))
+}
+
+priv fn remember(mut shown: Shown, lines: Vec<str>, arrow: u64, end: u64) {
+    shown.positions.push(arrow_position(lines[arrow]))
+    shown.sources.push(source_of(lines, arrow, end))
+}
+
+/// The file and the quoted lines of a block, without the column.
+priv fn source_of(lines: Vec<str>, arrow: u64, end: u64) -> str {
+    let position = arrow_position(lines[arrow])
+    let file_end = position.find(":") ?? position.len()
+    let out: str = position[0..file_end].clone()
+    for i in arrow + 1..end {
+        out.push("\n")
+        out.push(lines[i])
+    }
+    out
+}
+
+priv fn block_text(lines: Vec<str>, arrow: u64, end: u64) -> str {
+    let out: str = lines[arrow].clone()
+    for i in arrow + 1..end {
+        out.push("\n")
+        out.push(lines[i])
+    }
+    out
+}
+
+priv fn block_end(lines: Vec<str>, arrow: u64) -> u64 {
+    let end = arrow + 1
+    while end < lines.len() && is_quoted(lines[end]) { end += 1 }
+    end
+}
+
+/// Blood indents the arrow to the width of the line number.
+priv fn is_arrow(line: str) -> bool {
+    let tail: str = line.trim_view().to_owned()
+    tail.starts_with("--> ")
+}
+
+priv fn arrow_position(line: str) -> str {
+    let tail: str = line.trim_view().to_owned()
+    tail[4..].clone()
+}
+
+/// A line of a block: `12 | source`, a bare `|`, or the `...` of lines left out.
+priv fn is_quoted(line: str) -> bool {
+    let i: u64 = 0
+    while i < line.len() && (line.byte(i) == ' ' || is_digit(line.byte(i))) { i += 1 }
+    if i < line.len() && line.byte(i) == '|' { return true }
+    let tail: str = line.trim_view().to_owned()
+    tail == "..."
+}
+
+/// The `FILE:LINE:COLUMN` of ` at POSITION: text`, "" for any other line.
+priv fn note_position(line: str) -> str {
+    let .Some(end) = (try line.find_from(": ", 4)).ok() else { return "" }
+    let position: str = line[4..end].clone()
+    if is_position(position) { position } else { "" }
+}
+
+priv fn order_of(position: str, context: Context) -> (u64, u64, u64) {
+    let parts = position.split(":")
+    if parts.len() < 2 { return (NOWHERE, 0, 0) }
+    let own = "${context.name}.blood"
+    let file: u64 = if parts[0] == own || parts[0].ends_with("/$own") {
+        0
+    } else if exercise_file(parts[0], context) is .Some(found) {
+        found + 1
+    } else {
+        NOWHERE
+    }
+    let line = std.num.parse_u64(parts[1]) ?? 0
+    let column: u64 = if parts.len() > 2 { std.num.parse_u64(parts[2]) ?? 0 } else { 0 }
+    (file, line, column)
+}

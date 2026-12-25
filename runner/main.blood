@@ -1,0 +1,110 @@
+// Entry point: read the command line, load the course, run the command.
+namespace learn
+
+priv const VERSION: str = "0.1.0"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        start(std.os.args())
+    }
+}
+
+priv fn start(words: Vec<str>) -> u8 needs { std.sys.Host } {
+    let problem: str = ""
+    let action: learn.args.Action = .Help
+    try {
+        action = learn.args.parse(words)?
+    } catch {
+        learn.args.Usage { text } => {
+            problem = text.clone()
+        },
+    }
+    if !problem.is_empty() {
+        warn(problem)
+        return 2
+    }
+    if action is .Help {
+        say(learn.args.help())
+        return 0
+    }
+    if action is .Version {
+        say("learn-blood $VERSION")
+        return 0
+    }
+    let .Some(root) = std.sys.Env.var("LEARN_BLOOD_ROOT") else {
+        warn("LEARN_BLOOD_ROOT is not set. Run ./learn-blood from the project folder.")
+        return 1
+    }
+    try {
+        let course = learn.course.load(root)?
+        if course.exercises.is_empty() {
+            warn("The course has no exercises. Check the course/ folder.")
+            return 1
+        }
+        let added = learn.workdir.sync(course)?
+        dispatch(action, course, added)?
+    } catch {
+        learn.course.Error { text } => {
+            warn(text)
+            1
+        },
+    }
+}
+
+priv fn dispatch(action: learn.args.Action, c: learn.course.Course, added: u64) -> u8 needs { std.sys.Host } fails { learn.course.Error } {
+    match action {
+        .Watch { manual, edit_cmd } => cmd_watch(c, manual, edit_cmd, false),
+        .List => if both_terminals() { cmd_watch(c, false, .None, true) } else { print_table(c) },
+        .Run(name) => cmd_run(c, name)?,
+        .Hint(name) => cmd_hint(c, name)?,
+        .Lesson(name) => cmd_lesson(c, name)?,
+        .Reset(name) => cmd_reset(c, name)?,
+        .CheckAll => cmd_check_all(c)?,
+        .Verify { names, clean } => cmd_verify(c, names, clean),
+        .Sync => {
+            say("Added $added missing files.")
+            0
+        },
+        .Help | .Version => 0,
+    }
+}
+
+priv fn both_terminals() -> bool needs { std.sys.Host } {
+    std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
+}
+
+priv fn out_style() -> learn.style.Style needs { std.sys.Host } {
+    learn.style.detect(learn.style.Surroundings {
+        tty: std.sys.Stdio.is_tty(1),
+        no_color: std.sys.Env.var("NO_COLOR"),
+        term: std.sys.Env.var("TERM"),
+        colorterm: std.sys.Env.var("COLORTERM"),
+        lc_all: std.sys.Env.var("LC_ALL"),
+        lc_ctype: std.sys.Env.var("LC_CTYPE"),
+        lang: std.sys.Env.var("LANG"),
+    })
+}
+
+priv fn cmd_watch(c: learn.course.Course, manual: bool, edit_cmd: Option<str>, list_first: bool) -> u8 needs { std.sys.Host } {
+    if !both_terminals() {
+        warn("Watch mode needs a terminal. To check once, use ./learn-blood run")
+        return 1
+    }
+    let editor = learn.editor.choose(edit_cmd, std.sys.Env.var("VISUAL"), std.sys.Env.var("EDITOR"))
+    let config = learn.watch.Config { manual, editor, list_first }
+    learn.watch.run(c, out_style(), config)
+}
+
+priv fn print_table(c: learn.course.Course) -> u8 needs { std.sys.Host } {
+    let p = learn.progress.open(c)
+    let _ = learn.term.put(learn.list.table(c, p))
+    0
+}
+
+priv fn say(text: str) needs { std.sys.Host } {
+    let _ = learn.term.put("$text\n")
+}
+
+priv fn warn(text: str) needs { std.sys.Host } {
+    std.sys.Stdio.eprintln(text)
+}

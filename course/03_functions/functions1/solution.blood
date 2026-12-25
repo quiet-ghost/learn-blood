@@ -1,0 +1,27 @@
+// functions1: Parameters and results
+//
+// A function's first line says what goes in and what comes out:
+//     fn area(width: u64, height: u64) -> u64
+// Each parameter is written `name: type`, with commas between them. The type after `->` is the
+// type of the result. A function with no `->` returns nothing, which is written `()`.
+// That line is a promise to every caller: Blood checks each call against it, so a forgotten
+// value or a value of the wrong type is refused before anything runs.
+//
+// Your task: a gardener fences a rectangular bed and leaves a gap for the gate. The body of
+// `fence_length` is finished, but its first line is not. It is given the bed's length, the
+// bed's width and the gate's width, in that order, and returns the metres of fence needed.
+
+namespace functions1
+
+fn fence_length(bed_length: u64, bed_width: u64, gate: u64) -> u64 {
+    2 * bed_length + 2 * bed_width - gate
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "fence around the bed, less the gate" {
+    assert fence_length(10, 5, 2) == 28
+    assert fence_length(5, 10, 1) == 29
+    assert fence_length(3, 3, 0) == 12
+    assert fence_length(1, 1, 4) == 0
+}

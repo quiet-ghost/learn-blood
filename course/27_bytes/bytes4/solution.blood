@@ -1,0 +1,41 @@
+// bytes4: Text from outside
+//
+// A `str` is always valid UTF-8, so code that is handed one never has to check it. Bytes from
+// a device or a file carry no such promise: they are checked once, where they come in, and
+// that check can fail. `std.bytes.to_str(data)` does it and gives a `str`. It fails with
+// `std.Malformed`, whose `at` field is the position of the first byte that does not fit:
+//     let word = try {
+//         std.bytes.to_str(data)?
+//     } catch {
+//         std.Malformed { at } => "broken at $at"
+//     }
+//
+// Your task: a door reads the name on a visitor's badge. Write `greet(badge: [u8]) -> str`.
+// For valid text it returns "Welcome, NAME". Otherwise it returns "bad badge at byte N",
+// where N is the position that `Malformed` reports.
+
+namespace bytes4
+
+fn greet(badge: [u8]) -> str {
+    try {
+        let name = std.bytes.to_str(badge)?
+        "Welcome, $name"
+    } catch {
+        std.Malformed { at } => "bad badge at byte $at"
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+// `\xc3\xab` is how UTF-8 stores the letter e with two dots.
+test "a readable badge" {
+    assert greet(b"Ada") == "Welcome, Ada"
+    assert greet(b"Zo\xc3\xab") == "Welcome, Zoë"
+    assert greet(b"") == "Welcome, "
+}
+
+test "a damaged badge" {
+    assert greet(b"Bo\xff") == "bad badge at byte 2"
+    assert greet(b"\xffAda") == "bad badge at byte 0"
+    assert greet(b"Li\x80n") == "bad badge at byte 2"
+}

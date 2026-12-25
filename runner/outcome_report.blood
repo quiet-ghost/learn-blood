@@ -1,0 +1,79 @@
+/// The parts of Blood's JSON reports that the runner reads. Other keys are skipped.
+namespace learn.outcome
+
+@derive(std.Json)
+priv struct Report {
+    choices: Vec<Choice>
+    refusals: Vec<Refusal>
+    exit_code: i64
+}
+
+@derive(std.Json)
+priv struct Choice {
+    name: str
+    observation: Option<Observation>
+}
+
+@derive(std.Json)
+priv struct Observation {
+    stop: str
+    detail: str = ""
+    stdout: str = ""
+    stderr: str = ""
+    seed: Option<u64> = .None
+}
+
+@derive(std.Json)
+priv struct Refusal {
+    why: str
+}
+
+@derive(std.Json)
+priv struct CheckReport {
+    ok: bool
+    diagnostics: Vec<str>
+}
+
+/// What Blood prints instead of a report when it won't run at all.
+@derive(std.Json)
+priv struct ErrorReport {
+    ok: bool
+    error: str
+    message: str
+}
+
+priv fn error_message(output: str) -> Option<str> {
+    for line in output.split("\n") {
+        if line.starts_with("{") {
+            if (try std.json.decode<ErrorReport>(line)).ok() is .Some(report) {
+                if !report.ok { return .Some(report.message.clone()) }
+            }
+        }
+    }
+    .None
+}
+
+priv fn decode_report(stdout: str) -> Option<Report> {
+    for line in stdout.split("\n") {
+        if line.starts_with("{") {
+            let parsed = (try std.json.decode<Report>(line)).ok()
+            if parsed is .Some(_) { return parsed }
+        }
+    }
+    .None
+}
+
+/// The diagnostics of `blood check --json`: empty when clean, `.None` when `stdout` isn't
+/// a check report.
+pub fn check_diagnostics(stdout: str) -> Option<Vec<str>> {
+    for line in stdout.split("\n") {
+        if line.starts_with("{") {
+            if (try std.json.decode<CheckReport>(line)).ok() is .Some(report) {
+                let found = report.diagnostics.clone()
+                if !report.ok && found.is_empty() { found.push("blood check failed") }
+                return .Some(found)
+            }
+        }
+    }
+    .None
+}

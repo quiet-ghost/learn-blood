@@ -1,0 +1,42 @@
+namespace learn.editor
+
+priv fn words_of(line: str) -> Vec<str> {
+    try { split(line)? } catch { SplitError { .. } => ["refused"] }
+}
+
+test "words split on blanks" {
+    assert words_of("  nvim   -R\t-n ") == ["nvim", "-R", "-n"]
+    assert words_of("") == []
+}
+
+test "quotes and backslashes group like a shell" {
+    assert words_of("'/opt/My Editor/ed' -w") == ["/opt/My Editor/ed", "-w"]
+    assert words_of("a\\ b \"c d\" e'f g'h") == ["a b", "c d", "ef gh"]
+    assert words_of("''") == [""]
+    assert words_of("\"a\\\"b\\nc\"") == ["a\"b\\nc"]
+    assert words_of("'a\\b'") == ["a\\b"]
+}
+
+test "nothing is expanded" {
+    assert words_of("ed $$HOME *.blood ~") == ["ed", "$$HOME", "*.blood", "~"]
+}
+
+test "unfinished input is refused" {
+    assert words_of("vim 'a") == ["refused"]
+    assert words_of("vim \"a") == ["refused"]
+    assert words_of("vim \\") == ["refused"]
+}
+
+test "the flag wins, then VISUAL, then EDITOR" {
+    assert choose(.Some("a"), .Some("b"), .Some("c")) == .Some("a")
+    assert choose(.None, .Some("b"), .Some("c")) == .Some("b")
+    assert choose(.None, .Some("  "), .Some("c")) == .Some("c")
+    assert choose(.None, .None, .None) == .None
+}
+
+test "window editors are known by program name" {
+    assert is_gui("code")
+    assert is_gui("/usr/bin/subl")
+    assert !is_gui("nvim")
+    assert !is_gui("/opt/code/bin/vim")
+}

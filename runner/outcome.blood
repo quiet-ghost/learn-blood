@@ -1,0 +1,237 @@
+/// Turns what one `blood test` printed into something a beginner can read.
+namespace learn.outcome
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Passed
+    Compile
+    Test
+    Trap
+    Timeout
+    TestsChanged
+    MutantSurvived
+    ToolFailed
+    /// A package the exercise uses could not be downloaded; other exercises can still be checked.
+    NotFetched
+    /// The tests pass, but the code does something the exercise rules out.
+    RuleBroken
+    /// The tests pass, but the code they are meant to protect was changed.
+    CodeChanged
+}
+
+pub struct Outcome {
+    pub kind: Kind
+    /// Diagnostic or trap code, "" if none.
+    pub code: str
+    /// Which explanation fits, "" when there is none to look for.
+    pub key: str
+    /// Plain text to show, with paths that are right for the learner's files.
+    pub text: str
+    pub passed: u64
+    pub total: u64
+}
+
+/// What one run of Blood left behind. `status` is `.None` when a signal ended it.
+pub struct Ran {
+    pub stdout: str
+    pub stderr: str
+    pub status: Option<u8>
+}
+
+pub struct Source {
+    pub name: str
+    pub text: str
+}
+
+/// What Blood's text refers to: the exercise, where its files are and what they hold.
+pub struct Context {
+    pub name: str
+    pub dir: str
+    pub toolchain: str
+    pub files: Vec<Source>
+}
+
+/// One failing test, ready to show.
+priv struct Failure {
+    kind: Kind
+    code: str
+    key: str
+    text: str
+}
+
+priv const MAX_OUTPUT_LINES: u64 = 40
+
+pub fn Outcome.new(kind: Kind, text: str) -> Outcome {
+    Outcome { kind, code: "", key: "", text: text.clone(), passed: 0, total: 0 }
+}
+
+pub fn from_blood(ran: Ran, context: Context) -> Outcome {
+    let .Some(report) = decode_report(ran.stdout) else { return tool_failed(ran, context) }
+    if !report.refusals.is_empty() { return refused(report, context) }
+    tested(report, ran, context)
+}
+
+/// Anything that isn't a report on the tests: a missing toolchain, a refused manifest, no
+/// network and the like.
+pub fn tool_failed(ran: Ran, context: Context) -> Outcome {
+    let said = in_exercise_folder(own_words(ran), context)
+    let text: str = if said == "" {
+        "Blood stopped without saying why (${status_of(ran)})."
+    } else {
+        "Blood could not run the tests. It said:\n\n${tidied(said, context)}"
+    }
+    if toolchain_missing(said) {
+        text.push("\n\nThis course uses Blood ${context.toolchain}. Install it with:\n")
+        text.push("  blood toolchain install ${context.toolchain}")
+    }
+    Outcome.new(.ToolFailed, text)
+}
+
+/// What Blood said, outside a report on the tests.
+priv fn own_words(ran: Ran) -> str {
+    let both = "${ran.stdout}\n${ran.stderr}"
+    // A view passed to a function that keeps its argument is refused, hence the copies.
+    match error_message(both) {
+        .Some(message) => message.clone(),
+        .None => both.trim_view().to_owned(),
+    }
+}
+
+priv fn status_of(ran: Ran) -> str {
+    match ran.status {
+        .Some(n) => "exit status $n",
+        .None => "ended by a signal",
+    }
+}
+
+priv fn tidied(said: str, context: Context) -> str {
+    head_lines(drop_hashes(rewrite_paths(said, context)))
+}
+
+/// Blood's words for a version it doesn't have. Other messages mention toolchains too.
+priv fn toolchain_missing(said: str) -> bool {
+    for line in said.split("\n") {
+        if line.contains("toolchain ") && line.contains(" is not installed") { return true }
+    }
+    false
+}
+
+priv fn head_lines(text: str) -> str {
+    let lines = text.lines()
+    if lines.len() <= MAX_OUTPUT_LINES { return text.clone() }
+    let out: str = ""
+    for i in 0..MAX_OUTPUT_LINES {
+        out.push(lines[i])
+        out.push("\n")
+    }
+    out.push("(${lines.len() - MAX_OUTPUT_LINES} more lines)")
+    out
+}
+
+priv fn no_tests() -> Outcome {
+    Outcome.new(.Test, "No test ran, so nothing was checked. The exercise needs at least one `test` block.")
+}
+
+priv fn refused(report: Report, context: Context) -> Outcome {
+    let whys: Vec<str> = []
+    for refusal in report.refusals {
+        if refusal.why != "no matching tests" { whys.push(refusal.why.clone()) }
+    }
+    let shown = diagnostics_of(whys, context)
+    if shown.is_empty() { return no_tests() }
+    let code: str = ""
+    let staged = false
+    for diagnostic in shown {
+        if diagnostic.staged { staged = true }
+        if code == "" { code = diagnostic.code.clone() }
+    }
+    let kind: Kind = if staged { .Compile } else { .ToolFailed }
+    Outcome { kind, key: code.clone(), code, text: joined(shown), passed: 0, total: 0 }
+}
+
+priv fn tested(report: Report, ran: Ran, context: Context) -> Outcome {
+    let blocks: Vec<str> = []
+    let kind: Kind = .Passed
+    let code = ""
+    let key = ""
+    let passed: u64 = 0
+    for choice in report.choices {
+        let title = test_title(choice.name, context.name)
+        if choice.observation is .Some(seen) {
+            // A seeded test fails for some seeds only, so say which.
+            if seen.seed is .Some(seed) { title.push(" with seed $seed") }
+            if seen.stop == "Complete" {
+                passed += 1
+            } else {
+                let failure = failure_of(title, seen, context)
+                if rank(failure.kind) > rank(kind) {
+                    kind = failure.kind
+                    code = std.mem.take(mut failure.code)
+                    key = std.mem.take(mut failure.key)
+                }
+                blocks.push(failure.text.clone())
+            }
+            let printed = program_output(title, seen, context)
+            if printed != "" { blocks.push(printed) }
+        }
+    }
+    let total = report.choices.len()
+    if total == 0 { return no_tests() }
+    if kind is .Passed {
+        if report.exit_code != 0 { return tool_failed(ran, context) }
+        if passed == 0 { return no_tests() }
+        let summary = if passed == 1 { "The test passed." } else { "All $passed tests passed." }
+        blocks.push(summary)
+    }
+    Outcome { kind, code, key, text: std.text.join(blocks, "\n\n"), passed, total }
+}
+
+/// Which failure names the outcome when tests fail in different ways.
+priv fn rank(kind: Kind) -> u64 {
+    match kind {
+        .Passed => 0,
+        .Trap => 2,
+        .Timeout => 3,
+        _ => 1,
+    }
+}
+
+priv fn test_title(name: str, namespace_name: str) -> str {
+    let prefix = "$namespace_name."
+    let title = if name.starts_with(prefix) { name[prefix.len()..].clone() } else { name.clone() }
+    "test \"$title\""
+}
+
+/// `--show-output` also captures Blood's own report of a test that died. It is the last
+/// thing written, so everything from its first words on is Blood's.
+priv fn before_report(text: str) -> str {
+    let end = text.len()
+    for marker in ["blood failure: ", "blood trap: ", "blood crash: "] {
+        end = std.num.min<u64>(end, text.find(marker) ?? end)
+    }
+    text[0..end].clone()
+}
+
+/// What the test itself printed, `dbg` lines included.
+priv fn program_output(title: str, seen: Observation, context: Context) -> str {
+    let died = seen.stop != "Complete"
+    let all: str = if died { before_report(seen.stdout) } else { seen.stdout.clone() }
+    let errors: str = if died { before_report(seen.stderr) } else { seen.stderr.clone() }
+    if all != "" && !all.ends_with("\n") { all.push("\n") }
+    all.push(errors)
+    // The blame is Blood's, and is shown with the trap.
+    let own: str = if died { without_blame(all, context) } else { all }
+    // Blank lines at the end would widen the gap to the next block.
+    let printed: str = own.trim_end_view().to_owned()
+    if printed == "" { return "" }
+    let lines = printed.lines()
+    let out = "$title printed:"
+    for i in 0..std.num.min<u64>(lines.len(), MAX_OUTPUT_LINES) {
+        out.push("\n  ")
+        out.push(rewrite_paths(lines[i], context))
+    }
+    if lines.len() > MAX_OUTPUT_LINES {
+        out.push("\n  (${lines.len() - MAX_OUTPUT_LINES} more lines)")
+    }
+    out
+}

@@ -1,0 +1,40 @@
+// testing6: Types with a rule
+//
+// A `type` can put a rule on a value, written with `self`:
+//     type Hour = u64 where self <= 23
+// Every `Hour` obeys it, so a function that takes one never has to check. The work is done
+// where the value is made. The compiler accepts a number that it can see obeys the rule, such
+// as a name you have just tested with `if n <= 23`. It does not work out sums for you, so
+// give a sum a name of its own and test that. For a number it knows nothing about:
+//     Hour(n)          checks while running, and traps if the rule is broken
+//     Hour.check(n)    answers an `Option`: `.None` when the rule is broken
+//
+// Your task: a dimmer has the levels 0 to 10. `brighter` goes up one step and stays at 10.
+// `from_dial` gives the level for a number, or `.None` when the dimmer has no such level.
+
+namespace testing6
+
+type Level = u64 where self <= 10
+
+fn brighter(level: Level) -> Level {
+    level + 1
+}
+
+fn from_dial(turns: u64) -> Option<Level> {
+    .Some(turns)
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "one step brighter, up to the top" {
+    assert brighter(0) == 1
+    assert brighter(9) == 10
+    assert brighter(10) == 10
+}
+
+test "the dial can be turned too far" {
+    assert from_dial(0) is .Some(0)
+    assert from_dial(10) is .Some(10)
+    assert from_dial(11) is .None
+    assert from_dial(5000) is .None
+}

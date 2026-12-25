@@ -1,0 +1,110 @@
+/// Runs what verify planned, several at once. Each lane has its own folder and store and
+/// takes the next run as soon as it is free.
+namespace learn.verify
+
+/// Every lane's store is some 77 MB, so there are never more than this.
+priv const MAX_LANES: u64 = 8
+/// Back to the start of the line, and clear it.
+priv const ERASE_LINE: str = "\r\x1b[K"
+
+/// How far the runs have got.
+priv struct Runs {
+    /// The next run to start.
+    next: u64
+    finished: u64
+    /// What each run had to say, "" for nothing. `.None` until it ends.
+    said: Vec<Option<str>>
+    /// Every run before this one has had its say printed.
+    told: u64
+    /// Stderr is a terminal, so progress can be shown there.
+    live: bool
+    /// Why no more runs can be started.
+    broken: Option<str>
+}
+
+priv fn new_runs(count: u64, terminal: bool) -> Runs {
+    let said: Vec<Option<str>> = []
+    for _ in 0..count { said.push(.None) }
+    Runs { next: 0, finished: 0, said, told: 0, live: terminal && count > 0, broken: .None }
+}
+
+/// Records the end of a run and returns the problems that can be printed now. They are
+/// held back until every earlier run has ended, so they come out in course order.
+priv fn end_run(mut r: Runs, job: u64, problem: str) -> Vec<str> {
+    r.said[job] = .Some(problem.clone())
+    r.finished += 1
+    let ready: Vec<str> = []
+    while r.told < r.said.len() {
+        let .Some(text) = r.said[r.told].clone() else { break }
+        if text != "" { ready.push(text.clone()) }
+        r.told += 1
+    }
+    ready
+}
+
+priv fn run_work(c: learn.course.Course, work: Vec<Work>, mut problems: u64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio }
+    fails { learn.course.Error } {
+    let scratch = c.abs(".learn-blood/verify")
+    let lanes: Vec<Lane> = Vec.new_linear<Lane>()
+    for _ in 0..std.num.min<u64>(lane_count(), work.len()) {
+        lanes.push_linear(Lane.Free)
+    }
+    let runs = new_runs(work.len(), std.sys.Stdio.is_tty(2))
+    show_progress(runs)
+    loop {
+        let busy = false
+        for k in 0..lanes.len() {
+            let taken = std.mem.replace(mut lanes[k], Lane.Free)
+            let after = turn(move taken, k, scratch, work, mut runs, mut problems)
+            if !(after is .Free) { busy = true }
+            release(std.mem.replace(mut lanes[k], move after))
+        }
+        if !busy && (runs.next == work.len() || runs.broken is .Some(_)) { break }
+    }
+    Vec.drain_with<Lane>(move lanes, |move lane: Lane| { release(move lane) })
+    if runs.live { erase_progress() }
+    if runs.broken is .Some(text) { fail learn.course.Error { text: text.clone() } }
+}
+
+priv fn report(mut runs: Runs, job: u64, problem: str, mut problems: u64) needs { std.sys.Stdio } {
+    let ready = end_run(mut runs, job, problem)
+    // Problems go to stdout, which may be the same terminal as the progress line.
+    if runs.live && !ready.is_empty() { erase_progress() }
+    for line in ready {
+        say(line)
+        problems += 1
+    }
+    show_progress(runs)
+}
+
+priv fn show_progress(runs: Runs) needs { std.sys.Stdio } {
+    if !runs.live { return }
+    let line = "${ERASE_LINE}checked ${runs.finished} of ${runs.said.len()}"
+    // Progress is a courtesy; the result doesn't depend on it.
+    std.sys.Stdio.write_err_bytes(line) ?? ()
+}
+
+priv fn erase_progress() needs { std.sys.Stdio } {
+    std.sys.Stdio.write_err_bytes(ERASE_LINE) ?? ()
+}
+
+/// One lane per core, up to the limit.
+priv fn lane_count() -> u64 needs { std.sys.Fs } {
+    // std's core count needs raw libc access, so ask the kernel's list instead.
+    let info: str = ""
+    if (try std.sys.Fs.read("/proc/cpuinfo")).ok() is .Some(bytes) {
+        info = std.text.from_utf8_lossy(bytes)
+    }
+    lanes_for(info)
+}
+
+/// As many lanes as `cpuinfo` lists processors; all of them where it lists none.
+priv fn lanes_for(cpuinfo: str) -> u64 {
+    let cores: u64 = 0
+    for line in cpuinfo.lines() {
+        if line.starts_with("processor") { cores += 1 }
+    }
+    if cores == 0 { return MAX_LANES }
+    std.num.min<u64>(cores, MAX_LANES)
+}

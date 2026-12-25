@@ -1,0 +1,9 @@
+{
+  "title": "Traits",
+  "guide": "language",
+  "exercises": [
+    { "name": "traits1", "concept": "define and implement a trait", "fails": "compile:trait_impl" },
+    { "name": "traits2", "concept": "your trait as a bound", "fails": "compile:trait_impl" },
+    { "name": "traits3", "concept": "a standard trait by hand", "fails": "compile:typed_hole" }
+  ]
+}

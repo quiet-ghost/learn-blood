@@ -1,0 +1,49 @@
+// ownership5: Copy types
+//
+// Numbers and `bool`s are copied when you hand them on, so you never lose them. A struct of
+// your own is not: a `move` parameter, or another struct that stores it, takes the one value.
+// You can ask for a struct to be copied too, with this line above it:
+//     @derive(Copy)
+//     struct Size { width: u64, height: u64 }
+// A `Copy` value is never used up and needs no `.clone()`. This suits small values made only
+// of parts that are copied too. A struct that holds a `str` or a `Vec` owns memory, which two
+// copies would both free, so asking for `Copy` there is refused with `invalid_copy`.
+//
+// Your task: a paint shop uses one colour for both the border and the lettering of a sign, and
+// goes on using it afterwards. Make colours behave like numbers when they are handed on.
+
+namespace ownership5
+
+@derive(Copy)
+struct Colour {
+    red: u8,
+    green: u8,
+    blue: u8,
+}
+
+struct Sign {
+    words: str,
+    border: Colour,
+    lettering: Colour,
+}
+
+fn open_sign(move paint: Colour) -> Sign {
+    Sign { words: "OPEN", border: paint, lettering: paint }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "one colour paints both parts of the sign" {
+    let sign = open_sign(Colour { red: 0, green: 128, blue: 128 })
+    assert sign.words == "OPEN"
+    assert sign.border.green == 128
+    assert sign.lettering.blue == 128
+}
+
+test "the shop still has its colour afterwards" {
+    let coral = Colour { red: 255, green: 127, blue: 80 }
+    let sign = open_sign(move coral)
+    assert sign.border.red == 255
+    assert coral.red == 255
+    assert coral.blue == 80
+}

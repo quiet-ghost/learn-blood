@@ -1,0 +1,51 @@
+// options4: `?` passes `.None` on
+//
+// In a function that returns an `Option`, `?` after another `Option` takes its value out. When
+// there is none, the whole function returns `.None` there and then:
+//     fn double_price(part: u64) -> Option<u64> {
+//         let price = price_of(part)?
+//         .Some(price * 2)
+//     }
+// It does the work of `let ... else { return .None }` on each step, so a chain of lookups
+// reads as a plain list of steps, and none can go unchecked. The two `Option`s may hold
+// different types.
+//
+// Your task: a hotel prints key cards. Write `key_card`: find the guest's room, then the door
+// code of that room, and give text such as "room 12, code 4071". If either is missing, there
+// is no card.
+
+namespace options4
+
+fn room_of(guest: u64) -> Option<u64> {
+    match guest {
+        1 => .Some(12),
+        2 => .Some(7),
+        3 => .Some(30),
+        _ => .None,
+    }
+}
+
+/// A room that is being repaired has no code.
+fn code_of(room: u64) -> Option<u64> {
+    match room {
+        7 => .Some(1188),
+        12 => .Some(4071),
+        _ => .None,
+    }
+}
+
+fn key_card(guest: u64) -> Option<str> {
+    ?1: Option<str>
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a guest with a room and a code gets a card" {
+    assert key_card(1) == .Some("room 12, code 4071")
+    assert key_card(2) == .Some("room 7, code 1188")
+}
+
+test "no room or no code means no card" {
+    assert key_card(3) == .None
+    assert key_card(9) == .None
+}

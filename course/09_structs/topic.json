@@ -1,0 +1,26 @@
+{
+  "title": "Structs",
+  "guide": "language",
+  "exercises": [
+    {
+      "name": "structs1",
+      "concept": "fields and defaults",
+      "fails": "compile:unknown_field"
+    },
+    {
+      "name": "structs2",
+      "concept": "methods and constructors",
+      "fails": "compile:dot_call"
+    },
+    {
+      "name": "structs3",
+      "concept": "mut methods and ..base",
+      "fails": "compile:cannot_mutate_immutable_borrow"
+    },
+    {
+      "name": "structs4",
+      "concept": "tuples",
+      "fails": "compile:typed_hole"
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "title": "Ownership",
+  "guide": "ownership",
+  "exercises": [
+    {
+      "name": "ownership1",
+      "concept": "a plain parameter borrows",
+      "fails": "compile:moved_read_param"
+    },
+    {
+      "name": "ownership2",
+      "concept": "mut parameters",
+      "fails": "compile:cannot_mutate_immutable_borrow"
+    },
+    {
+      "name": "ownership3",
+      "concept": "move and use after move",
+      "fails": "compile:use_after_move",
+      "rules": [
+        { "not": ".clone()", "say": "It passes, but it copies the whole letter. Read what you need without a copy." }
+      ]
+    },
+    {
+      "name": "ownership4",
+      "concept": "clone",
+      "fails": "compile:use_after_move"
+    },
+    {
+      "name": "ownership5",
+      "concept": "Copy types",
+      "fails": "compile:use_after_move"
+    },
+    {
+      "name": "ownership6",
+      "concept": "views block writes",
+      "fails": "compile:live_view"
+    },
+    {
+      "name": "ownership7",
+      "concept": "returning views and owned values",
+      "fails": "compile:moved_read_param",
+      "rules": [
+        { "must": "-> view str", "say": "The caller already owns the surname: lend it with `view str` instead of copying it." }
+      ]
+    },
+    {
+      "name": "ownership8",
+      "concept": "linear values",
+      "fails": "compile:linear_not_consumed"
+    }
+  ]
+}

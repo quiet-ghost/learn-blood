@@ -1,0 +1,261 @@
+/// The course on disk: topics, exercises and where their files are.
+namespace learn.course
+
+/// Something the learner or a maintainer can act on; `text` is ready to print.
+@derive(Show)
+pub struct Error {
+    pub text: str
+}
+
+pub struct Course {
+    pub root: str
+    pub toolchain: str
+    pub topics: Vec<Topic>
+    pub exercises: Vec<Exercise>
+}
+
+pub struct Topic {
+    pub dir: str
+    pub title: str
+    pub guide: str
+    pub first: u64
+    pub count: u64
+}
+
+pub struct Exercise {
+    pub name: str
+    pub topic: u64
+    pub concept: str
+    pub expected: Expected
+    pub learner_tests: bool
+    pub mutants: Vec<Mutant>
+    pub rules: Vec<Rule>
+    pub open: str
+    pub multi_file: bool
+}
+
+@derive(Eq, Show)
+pub enum Expected {
+    Compile { code: str }
+    Test
+    Trap { code: str }
+}
+
+@derive(std.Json)
+pub struct Mutant {
+    pub find: str
+    pub replace: str
+    pub say: str
+}
+
+/// Text the learner's code must hold, or must not, where no test can tell.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Rule {
+    pub must: str = ""
+    @std.Json(rename: "not") pub must_not: str = ""
+    pub say: str
+}
+
+// Unknown keys are refused so that a misspelt one doesn't silently do nothing.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct TopicJson {
+    title: str
+    guide: str
+    exercises: Vec<ExerciseJson>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ExerciseJson {
+    name: str
+    concept: str
+    @std.Json(rename: "fails") expect: str
+    tests: str = ""
+    mutants: Vec<Mutant> = []
+    rules: Vec<Rule> = []
+    open: str = ""
+}
+
+pub fn load(root: str) -> Course needs { std.sys.Fs } fails { Error } {
+    let toolchain = read_toolchain(root)?
+    let topics: Vec<Topic> = []
+    let exercises: Vec<Exercise> = []
+    let base = std.path.join(root, "course")
+    for dir in folders_in(base)? {
+        let folder = std.path.join(base, dir)
+        let meta = std.path.join(folder, "topic.json")
+        if !path_exists(meta)? { continue }
+        let json = parse_topic(meta)?
+        let first = exercises.len()
+        for entry in json.exercises {
+            exercises.push(read_exercise(folder, topics.len(), entry)?)
+        }
+        topics.push(Topic {
+            dir: dir.clone(),
+            title: json.title.clone(),
+            guide: json.guide.clone(),
+            first,
+            count: exercises.len() - first,
+        })
+    }
+    if exercises.is_empty() {
+        fail Error { text: "No exercises found under $base. Is this the learn-blood folder?" }
+    }
+    Course { root: root.clone(), toolchain, topics, exercises }
+}
+
+pub fn Course.index_of(c: Course, name: str) -> Option<u64> {
+    for i in 0..c.exercises.len() {
+        if c.exercises[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+/// The exercise's path below `course/` and `exercises/`, such as `06_loops/loops1`.
+pub fn Course.slug(c: Course, i: u64) -> str {
+    let topic = c.exercises[i].topic
+    "${c.topics[topic].dir}/${c.exercises[i].name}"
+}
+
+pub fn Course.source_dir(c: Course, i: u64) -> str { "course/${c.slug(i)}" }
+
+pub fn Course.work_dir(c: Course, i: u64) -> str { "exercises/${c.slug(i)}" }
+
+pub fn Course.open_path(c: Course, i: u64) -> str {
+    "${c.work_dir(i)}/${c.exercises[i].open}"
+}
+
+pub fn Course.solution_path(c: Course, i: u64) -> str {
+    if c.exercises[i].multi_file {
+        "${c.source_dir(i)}/solution/"
+    } else {
+        "${c.source_dir(i)}/solution.blood"
+    }
+}
+
+pub fn Course.hint(c: Course, i: u64) -> str needs { std.sys.Fs } fails { Error } {
+    let path = c.abs("${c.source_dir(i)}/hint.md")
+    read_file(path)?
+}
+
+/// What to say once the exercise passes; `.None` when the course has nothing.
+pub fn Course.learned(c: Course, i: u64) -> Option<str> needs { std.sys.Fs } {
+    let path = c.abs("${c.source_dir(i)}/learned.md")
+    let text: str = try {
+        read_file(path)?
+    } catch {
+        Error { .. } => return .None
+    }
+    let said = text.trim()
+    if said == "" { return .None }
+    .Some(said.clone())
+}
+
+/// The lesson of the exercise's topic.
+pub fn Course.lesson_path(c: Course, i: u64) -> str {
+    "exercises/${c.topics[c.exercises[i].topic].dir}/README.md"
+}
+
+pub fn Course.lesson(c: Course, i: u64) -> str needs { std.sys.Fs } fails { Error } {
+    let shown = c.lesson_path(i)
+    let path = c.abs(shown)
+    if !path_exists(path)? {
+        fail Error { text: "$shown is missing. Restore it from the course to read this lesson." }
+    }
+    read_file(path)?
+}
+
+/// A path relative to the project root, made absolute.
+pub fn Course.abs(c: Course, rel: str) -> str { std.path.join(c.root, rel) }
+
+priv fn read_toolchain(root: str) -> str needs { std.sys.Fs } fails { Error } {
+    let path = std.path.join(root, "runner/package.blood")
+    let manifest = read_file(path)?
+    let .Some(pin) = pin_of(manifest) else {
+        fail Error { text: "$path has no `toolchain:` line, which says which Blood to use." }
+    }
+    pin
+}
+
+priv fn parse_topic(path: str) -> TopicJson needs { std.sys.Fs } fails { Error } {
+    let text = read_file(path)?
+    try {
+        std.json.decode<TopicJson>(text)?
+    } catch {
+        e => fail Error {
+            text: "$path isn't a valid topic file (see docs/COURSE_FORMAT.md): ${std.json.Bad.format(e)}",
+        }
+    }
+}
+
+priv fn read_exercise(folder: str, topic: u64, json: ExerciseJson) -> Exercise needs { std.sys.Fs } fails { Error } {
+    let name = json.name.clone()
+    // Names become paths, so nothing but letters and digits.
+    if !is_name(name) {
+        fail Error { text: "$folder/topic.json: `$name` must be lower-case letters and digits." }
+    }
+    let .Some(expected) = parse_expected(json.expect) else {
+        fail Error {
+            text: "$folder/topic.json: $name has `fails: ${json.expect}`; use test, compile:CODE or trap:CODE.",
+        }
+    }
+    let starter = "$folder/$name/starter"
+    let multi_file = path_exists(starter)?
+    let open = if json.open != "" {
+        if json.open.starts_with("/") || json.open.contains("..") {
+            fail Error { text: "$folder/topic.json: $name has an `open` path outside its folder." }
+        }
+        json.open.clone()
+    } else if multi_file && !path_exists("$starter/$name.blood")? {
+        first_source(starter)?
+    } else {
+        "$name.blood"
+    }
+    for rule in json.rules {
+        if (rule.must == "" && rule.must_not == "") || rule.say == "" {
+            fail Error { text: "$folder/topic.json: $name has a rule that needs `must` or `not`, and a `say`." }
+        }
+    }
+    Exercise {
+        name,
+        topic,
+        concept: json.concept.clone(),
+        expected,
+        learner_tests: json.tests == "learner",
+        mutants: json.mutants.clone(),
+        rules: json.rules.clone(),
+        open,
+        multi_file,
+    }
+}
+
+priv fn first_source(folder: str) -> str needs { std.sys.Fs } fails { Error } {
+    for file in files_under(folder)? {
+        if file.ends_with(".blood") && file != "package.blood" { return file.clone() }
+    }
+    fail Error { text: "$folder has no .blood file to open." }
+}
+
+priv fn is_name(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let letter = c >= 'a' && c <= 'z'
+        let digit = c >= '0' && c <= '9'
+        if !letter && !digit { return false }
+    }
+    true
+}
+
+priv fn parse_expected(text: str) -> Option<Expected> {
+    if text == "test" { return .Some(.Test) }
+    if text.starts_with("compile:") && text.len() > 8 {
+        return .Some(.Compile { code: text[8..].clone() })
+    }
+    if text.starts_with("trap:") && text.len() > 5 {
+        return .Some(.Trap { code: text[5..].clone() })
+    }
+    .None
+}

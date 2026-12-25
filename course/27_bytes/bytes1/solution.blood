@@ -1,0 +1,39 @@
+// bytes1: Bytes, not text
+//
+// Devices and files deal in bytes: numbers from 0 to 255, each a `u8`. A `str` is text, which
+// is bytes that follow a rule (UTF-8). Not every run of bytes follows it, so Blood keeps the
+// two types apart and you say which one you mean. Putting `b` before a quoted string gives
+// the bytes themselves: `b"OK"` is the two bytes 79 and 75. `std.bytes.Bytes` is a buffer
+// that bytes can be added to:
+//     let out = std.bytes.Bytes.new()
+//     out.push_byte(65)          // one byte
+//     out.push_bytes(b"BC")      // several bytes
+//     out.push_str("DE")         // the bytes of some text
+//     let done = out.into_vec()  // hands the contents over as a `Vec<u8>`
+//
+// Your task: a modem reads commands as `AT+`, the command's name, then one carriage return,
+// which is the byte 13. Get `command` accepted.
+
+namespace bytes1
+
+fn command(name: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"AT+")
+    out.push_str(name)
+    out.push_byte(13)
+    out.into_vec()
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a command ends in a carriage return" {
+    let ping = command("PING")
+    assert ping.len() == 8
+    assert ping[7] == 13
+    assert ping == b"AT+PING\r"
+}
+
+test "other commands, and an empty name" {
+    assert command("CSQ") == b"AT+CSQ\r"
+    assert command("") == b"AT+\r"
+}

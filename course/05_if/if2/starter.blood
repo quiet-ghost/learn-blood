@@ -1,0 +1,35 @@
+// if2: And, or, not
+//
+// Conditions combine with `&&` (both are true), `||` (at least one is) and `!` (not):
+//     let may_enter = !banned && (age >= 18 || with_parent)
+// `&&` and `||` work from the left and stop as soon as the answer is known: after
+// `false &&`, or after `true ||`, the right side is not run at all.
+//
+// So the left side can guard the right one. Dividing a whole number by zero is a trap,
+// `division_by_zero`, and a condition on the left can keep the division from happening.
+//
+// Your task: a café calls a day slow when it is not a holiday, and either nobody came or the
+// takings divided by the number of customers are under 5. Make `is_slow_day` say so.
+
+namespace if2
+
+fn is_slow_day(holiday: bool, takings: u64, customers: u64) -> bool {
+    takings / customers < 5
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "nobody came" {
+    assert is_slow_day(false, 0, 0)
+}
+
+test "little spent per customer" {
+    assert is_slow_day(false, 40, 10)
+    assert !is_slow_day(false, 50, 10)
+    assert !is_slow_day(false, 900, 30)
+}
+
+test "a holiday is never slow" {
+    assert !is_slow_day(true, 0, 0)
+    assert !is_slow_day(true, 40, 10)
+}

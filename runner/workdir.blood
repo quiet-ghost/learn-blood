@@ -1,0 +1,132 @@
+/// The learner's exercise folders: filling them, resetting them and looking at them.
+namespace learn.workdir
+
+/// A file the course puts in an exercise folder.
+pub struct File {
+    pub name: str
+    pub text: str
+    /// The learner edits it, so it is part of a snapshot.
+    pub learner: bool
+}
+
+/// The starter's files, as they belong in the exercise folder.
+pub fn pristine(c: learn.course.Course, i: u64) -> Vec<File>
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    files_from(c, i, "starter")?
+}
+
+/// The files of the `starter` or the `solution`, plus the manifest and lock file they need.
+pub fn files_from(c: learn.course.Course, i: u64, which: str) -> Vec<File>
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    let source = c.abs(c.source_dir(i))
+    let name = c.exercises[i].name
+    let files: Vec<File> = []
+    if c.exercises[i].multi_file {
+        let folder = "$source/$which"
+        for file in learn.course.files_under(folder)? {
+            let text = learn.course.read_file("$folder/$file")?
+            files.push(File { learner: file != "package.lock", name: file.clone(), text })
+        }
+        if files.is_empty() {
+            fail learn.course.Error { text: "$folder is missing or empty." }
+        }
+    } else {
+        let text = learn.course.read_file("$source/$which.blood")?
+        files.push(File { name: "$name.blood", text, learner: true })
+    }
+    add_support(c, source, name, mut files)?
+    files
+}
+
+pub fn fill_toolchain(text: str, toolchain: str) -> str {
+    text.replace("{{toolchain}}", toolchain)
+}
+
+/// A package or workspace manifest, at the top or in a member's folder.
+pub fn is_manifest(name: str) -> bool {
+    for manifest in ["package.blood", "workspace.blood"] {
+        if name == manifest || name.ends_with("/$manifest") { return true }
+    }
+    false
+}
+
+pub fn default_manifest(name: str, toolchain: str) -> str {
+    "Package { name: \"$name\", caps: [], toolchain: \"$toolchain\" }\n"
+}
+
+pub fn has_file(files: Vec<File>, name: str) -> bool {
+    for file in files {
+        if file.name == name { return true }
+    }
+    false
+}
+
+priv fn add_support(c: learn.course.Course, source: str, name: str, mut files: Vec<File>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    if !has_file(files, "package.blood") {
+        let template = "$source/package.blood"
+        if learn.course.path_exists(template)? {
+            let text = learn.course.read_file(template)?
+            files.push(File { name: "package.blood", text, learner: false })
+        } else if !has_file(files, "workspace.blood") {
+            // Blood refuses a pin in a package beside a workspace, which carries its own.
+            let text = default_manifest(name, c.toolchain)
+            files.push(File { name: "package.blood", text, learner: false })
+        }
+    }
+    if !has_file(files, "package.lock") && learn.course.path_exists("$source/package.lock")? {
+        let text = learn.course.read_file("$source/package.lock")?
+        files.push(File { name: "package.lock", text, learner: false })
+    }
+    for i in 0..files.len() {
+        if is_manifest(files[i].name) {
+            let filled = fill_toolchain(files[i].text, c.toolchain)
+            files[i].text = filled
+        }
+    }
+}
+
+/// Creates what is missing and brings generated files up to date. Returns how many
+/// files it created. In a file the learner edits, only an outdated pin is ever changed.
+pub fn sync(c: learn.course.Course) -> u64 needs { std.sys.Fs } fails { learn.course.Error } {
+    let made: u64 = 0
+    for i in 0..c.exercises.len() {
+        let dir = c.abs(c.work_dir(i))
+        for file in pristine(c, i)? {
+            let path = "$dir/${file.name}"
+            if !learn.course.path_exists(path)? {
+                learn.course.write_file(path, file.text)?
+                made += 1
+            } else if refreshed(path, file, c.toolchain)? is .Some(text) {
+                learn.course.write_file(path, text)?
+            }
+        }
+    }
+    made
+}
+
+/// What an existing file should now say, if anything new. A lock file is all generated.
+/// A generated manifest is only refreshed when its pin is all that differs; in one the
+/// learner edits, the pin changes and the rest stays.
+priv fn refreshed(path: str, file: File, toolchain: str) -> Option<str>
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    let manifest = is_manifest(file.name)
+    if !manifest && file.name != "package.lock" { return .None }
+    let current = learn.course.read_file(path)?
+    if current == file.text { return .None }
+    if !manifest { return .Some(file.text.clone()) }
+    let pinned = learn.course.with_pin(current, toolchain)
+    if pinned == current { return .None }
+    // A pin the course doesn't set is the learner's own business.
+    let ours = learn.course.pin_of(file.text) == .Some(toolchain.clone())
+    if (file.learner && ours) || pinned == file.text { return .Some(pinned) }
+    .None
+}
+
+/// Puts back every pristine file of one exercise.
+pub fn reset(c: learn.course.Course, i: u64) needs { std.sys.Fs } fails { learn.course.Error } {
+    let dir = c.abs(c.work_dir(i))
+    for file in pristine(c, i)? {
+        learn.course.write_file("$dir/${file.name}", file.text)?
+    }
+}

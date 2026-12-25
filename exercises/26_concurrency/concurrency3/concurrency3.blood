@@ -1,0 +1,60 @@
+// concurrency3: The first one wins
+//
+// Sometimes one answer is enough: several servers can send the same thing, and waiting for a
+// slow one when another has replied is wasted time. `all` waits for every arm. `race` has the
+// same shape, but the result of whichever arm finishes first is the result of the whole
+// block. The other arms are cancelled: told to stop, and what they return is thrown away:
+//     let price = race { ask_shop_a(), ask_shop_b() }
+// The arms must all give the same type.
+//
+// The tests stand in for two slow servers. `SimClock` makes their sleeps pass in pretend
+// time, so no real time goes by and the faster one is the same on every run.
+//
+// Your task: `first_answer` should return the name sent by whichever mirror answers first.
+
+namespace concurrency3
+
+service Mirrors {
+    fn north() -> str;
+    fn south() -> str;
+}
+
+fn first_answer() -> str needs { std.tasks.Tasks, Mirrors } {
+    let (north, _) = all {
+        Mirrors.north(),
+        Mirrors.south(),
+    }
+    north
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+// Stands in for two download servers: each waits for its delay, then answers.
+layer Delays(north_ms: i64, south_ms: i64): Mirrors needs { std.sys.Clock } {
+    fn north() -> str {
+        std.sys.Clock.sleep(std.time.millis(north_ms))
+        "north"
+    }
+    fn south() -> str {
+        std.sys.Clock.sleep(std.time.millis(south_ms))
+        "south"
+    }
+}
+
+test "south answers first" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Delays(80, 20) } {
+        assert first_answer() == "south"
+    }
+}
+
+test "north answers first" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Delays(10, 30) } {
+        assert first_answer() == "north"
+    }
+}
+
+test "a close finish" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Delays(500, 499) } {
+        assert first_answer() == "south"
+    }
+}

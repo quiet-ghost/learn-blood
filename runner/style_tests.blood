@@ -1,0 +1,123 @@
+namespace learn.style
+
+test "colour needs a terminal that allows it" {
+    assert use_color(true, .None, .Some("xterm"))
+    assert use_color(true, .None, .None)
+    assert !use_color(false, .None, .Some("xterm"))
+    assert !use_color(true, .Some("1"), .Some("xterm"))
+    assert !use_color(true, .None, .Some("dumb"))
+}
+
+test "escape codes and control bytes are dropped, tabs expanded" {
+    assert clean("\x1b[31mred\x1b[0m\r") == "red"
+    assert clean("a\tb") == "a   b"
+}
+
+test "long lines wrap by columns" {
+    assert wrap("abcdef", 4) == ["abcd", "ef"]
+    assert wrap("", 4) == [""]
+    assert wrap("abc", 3) == ["abc"]
+    assert wrap_all("ab\ncdef", 3) == ["ab", "cde", "f"]
+}
+
+test "long lines break between words" {
+    assert wrap("the last space that fits", 9) == ["the last", "space", "that fits"]
+    assert wrap("one two", 3) == ["one", "two"]
+    assert wrap("abc ", 3) == ["abc"]
+    assert wrap("see exercises/loops1", 10) == ["see", "exercises/", "loops1"]
+}
+
+test "indentation and numbered source lines keep their layout" {
+    assert wrap("    let total = 0", 12) == ["    let", "total = 0"]
+    assert wrap("  abcdefgh", 6) == ["  abcd", "efgh"]
+    assert wrap("16 |     trays * 12", 12) == ["16 |     tra", "ys * 12"]
+}
+
+test "widths and padding count characters, not bytes" {
+    assert text_width("éè") == 2
+    assert pad("é", 3) == "é  "
+}
+
+test "wide characters and emoji take two columns" {
+    let wide: Vec<u32> = [
+        0x65E5, 0xFF21, 0x231A, 0x23E9, 0x2705, 0x274C, 0x2B50, 0x26A1, 0x1F600, 0x1F680, 0x1FA70,
+    ]
+    for c in wide { assert char_width(c) == 2 }
+}
+
+test "combining marks, joiners and selectors take no column" {
+    let none: Vec<u32> = [
+        0x301, 0x5B4, 0x64B, 0x93C, 0xE31, 0x1AB0, 0x1DC0, 0x20D7, 0xFE20, 0x200B, 0x200D, 0x2060,
+        0xFEFF, 0xFE0F, 0xE0100,
+    ]
+    for c in none { assert char_width(c) == 0 }
+}
+
+test "the runner's own marks take one column" {
+    assert text_width("◆●○✓✗━╸▌▏•›↑↓╭╮╰╯─│") == 19
+}
+
+test "the emoji selector widens the character before it" {
+    assert text_width("\u{26A0}") == 1
+    assert text_width("\u{26A0}\u{FE0F}") == 2
+    assert text_width("\u{2705}\u{FE0F}") == 2
+    assert cut("ab\u{26A0}\u{FE0F}", 3) == ["ab", "\u{26A0}\u{FE0F}"]
+    assert clean("\u{26A0}\u{FE0F}\tx") == "\u{26A0}\u{FE0F}  x"
+}
+
+priv fn around(term: str) -> Surroundings {
+    Surroundings {
+        tty: true,
+        no_color: .None,
+        term: .Some(term.clone()),
+        colorterm: .None,
+        lc_all: .None,
+        lc_ctype: .None,
+        lang: .Some("en_US.UTF-8"),
+    }
+}
+
+test "the accent depth follows COLORTERM, then TERM" {
+    let full = around("xterm")
+    full.colorterm = .Some("truecolor")
+    assert detect(full).depth == .Full
+    full.colorterm = .Some("24bit")
+    assert detect(full).depth == .Full
+    for name in ["xterm-256color", "screen-256color", "xterm-ghostty", "foot", "wezterm"] {
+        assert detect(around(name)).depth == .Indexed
+    }
+    assert detect(around("xterm")).depth == .Sixteen
+}
+
+test "the first locale variable that says something decides the glyphs" {
+    let s = around("xterm")
+    assert detect(s).unicode
+    s.lc_all = .Some("")
+    s.lc_ctype = .Some("de_DE.utf8")
+    s.lang = .Some("C")
+    assert detect(s).unicode
+    s.lc_all = .Some("POSIX")
+    assert !detect(s).unicode
+    s.lc_all = .None
+    s.lc_ctype = .None
+    s.lang = .None
+    assert !detect(s).unicode
+}
+
+test "a console, a dumb terminal and a pipe get no glyphs" {
+    assert !detect(around("linux")).unicode
+    assert detect(around("linux")).color
+    assert !detect(around("dumb")).unicode
+    assert !detect(around("dumb")).color
+    let piped = around("xterm")
+    piped.tty = false
+    assert !detect(piped).unicode
+    assert !detect(piped).color
+}
+
+test "NO_COLOR keeps the glyphs" {
+    let s = around("xterm")
+    s.no_color = .Some("")
+    assert !detect(s).color
+    assert detect(s).unicode
+}

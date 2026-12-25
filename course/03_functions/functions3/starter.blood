@@ -1,0 +1,31 @@
+// functions3: Calling a function
+//
+// To use a function, write its name and then a value for each parameter, in order:
+//     fn square(n: u64) -> u64 { n * n }
+//     fn two_squares(a: u64, b: u64) -> u64 { square(a) + square(b) }
+// A call is a value like any other, so it can be part of a sum. Calling a function instead of
+// writing its work out again keeps each rule in one place, where one fix reaches every caller.
+//
+// Your task: a painter needs the area of the four walls of a room. `wall_area` works out one
+// wall. Write `room_area(length, width, height)`, which returns the area of all four: two
+// walls are `length` long, two are `width` long, and all are `height` high. Build it from
+// `wall_area`. All the values are `u64`.
+
+namespace functions3
+
+fn wall_area(side: u64, height: u64) -> u64 {
+    side * height
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "one wall" {
+    assert wall_area(4, 3) == 12
+}
+
+test "all four walls of a room" {
+    assert room_area(5, 4, 3) == 54
+    assert room_area(2, 2, 2) == 16
+    assert room_area(7, 1, 10) == 160
+    assert room_area(6, 4, 0) == 0
+}

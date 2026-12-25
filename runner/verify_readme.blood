@@ -1,0 +1,86 @@
+/// The examples in a topic's lesson must compile and pass.
+namespace learn.verify
+
+priv fn plan_readme(c: learn.course.Course, t: u64, mut work: Vec<Work>, mut found: Vec<str>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    let dir = c.topics[t].dir
+    let shown = "exercises/$dir/README.md"
+    let path = c.abs(shown)
+    if !learn.course.path_exists(path)? {
+        found.push("$shown: is missing")
+        return
+    }
+    let lesson = learn.course.read_file(path)?
+    let .Some(blocks) = blood_blocks(lesson) else {
+        found.push("$shown: a ```blood block is never closed")
+        return
+    }
+    if blocks.is_empty() { return }
+    let own = own_namespace(blocks[0])
+    let source = std.text.join(blocks, "\n")
+    let name = "readme"
+    if own is .Some(written) {
+        name = written.clone()
+    } else {
+        let headed = "namespace readme\n\n$source"
+        source = headed
+    }
+    let files: Vec<learn.workdir.File> = [
+        learn.workdir.File { name: "readme.blood", text: source.clone(), learner: false },
+        learn.workdir.File { name: "package.blood", text: readme_manifest(c, dir, name)?, learner: false },
+    ]
+    let lock = c.abs("course/$dir/readme.package.lock")
+    if learn.course.path_exists(lock)? {
+        let text = learn.course.read_file(lock)?
+        files.push(learn.workdir.File { name: "package.lock", text, learner: false })
+    }
+    let context = learn.outcome.Context {
+        name,
+        dir: "exercises/$dir",
+        toolchain: c.toolchain.clone(),
+        files: [learn.outcome.Source { name: "readme.blood", text: source }],
+    }
+    work.push(Work { label: "$shown examples", files, context, want: .Passes })
+}
+
+priv fn readme_manifest(c: learn.course.Course, dir: str, name: str) -> str
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    let template = c.abs("course/$dir/readme.package.blood")
+    if !learn.course.path_exists(template)? {
+        return learn.workdir.default_manifest(name, c.toolchain)
+    }
+    let text = learn.course.read_file(template)?
+    learn.workdir.fill_toolchain(text, c.toolchain)
+}
+
+/// The contents of every ` ```blood ` block, in order. `.None` if one stays open.
+priv fn blood_blocks(markdown: str) -> Option<Vec<str>> {
+    let blocks: Vec<str> = []
+    let current: str = ""
+    let inside = false
+    for line in markdown.lines() {
+        let bare = line.trim()
+        if !inside {
+            if bare == "```blood" { inside = true }
+        } else if bare == "```" {
+            blocks.push(std.mem.take(mut current))
+            inside = false
+        } else {
+            current.push(line)
+            current.push("\n")
+        }
+    }
+    if inside { return .None }
+    .Some(blocks)
+}
+
+/// The namespace a block opens with, if it names one itself.
+priv fn own_namespace(block: str) -> Option<str> {
+    for line in block.lines() {
+        let bare = line.trim()
+        if bare == "" || bare.starts_with("//") { continue }
+        if bare.starts_with("namespace ") { return .Some(bare[10..].trim_view().to_owned()) }
+        return .None
+    }
+    .None
+}

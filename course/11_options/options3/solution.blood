@@ -1,0 +1,61 @@
+// options3: `let ... else`
+//
+// When there is nothing more to do without the value, `let ... else` gets the value or leaves.
+// The missing case is dealt with on the spot, and the rest of the block isn't indented.
+// The pattern goes on the left:
+//     let .Some(seat) = seat_of(name) else {
+//         return 0
+//     }
+//     // from here on, `seat` is a plain number
+// The `else` block must not reach its end: it has to `return`, or in a loop `continue` or
+// `break`. A `let` whose pattern can miss and has no `else` is refused: `refutable_let`.
+//
+// Your task: a climbing gym keeps what each member paid today. Member numbers start at 1, and
+// some belong to nobody. `takings` adds up the numbers up to `last`, skipping those.
+// `desk_line` answers "member 2 paid 8" or "no member 3".
+
+namespace options3
+
+/// What the member with this number paid, if there is one.
+fn paid_by(member: u64) -> Option<u64> {
+    match member {
+        1 => .Some(12),
+        2 => .Some(8),
+        4 => .Some(12),
+        5 => .Some(0),
+        _ => .None,
+    }
+}
+
+fn takings(last: u64) -> u64 {
+    let total = 0
+    for member in 1..=last {
+        let .Some(fee) = paid_by(member) else {
+            continue
+        }
+        total += fee
+    }
+    total
+}
+
+fn desk_line(member: u64) -> str {
+    let .Some(fee) = paid_by(member) else {
+        return "no member $member"
+    }
+    "member $member paid $fee"
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "takings skip numbers that belong to nobody" {
+    assert takings(0) == 0
+    assert takings(2) == 20
+    assert takings(5) == 32
+    assert takings(9) == 32
+}
+
+test "the desk hears the amount, or that there is no such member" {
+    assert desk_line(2) == "member 2 paid 8"
+    assert desk_line(5) == "member 5 paid 0"
+    assert desk_line(3) == "no member 3"
+}

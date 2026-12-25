@@ -1,0 +1,50 @@
+/// A package that `package.lock` names and this machine hasn't downloaded yet: Blood
+/// refuses to run until `blood pkg fetch` has been there.
+namespace learn.outcome
+
+priv const ASKS_FOR_FETCH: str = "run blood pkg fetch"
+priv const NAMES_PACKAGE: str = "official dependency "
+
+/// The refusal that asks for a download, `.None` for any other run. Test output is not
+/// looked at: a program can print what it likes.
+pub fn wants_fetch(ran: Ran) -> Option<str> {
+    let refusals: Vec<str> = []
+    if decode_report(ran.stdout) is .Some(report) {
+        for refusal in report.refusals { refusals.push(refusal.why.clone()) }
+    } else if error_message("${ran.stdout}\n${ran.stderr}") is .Some(message) {
+        refusals.push(message.clone())
+    } else if check_diagnostics(ran.stdout) is .Some(found) {
+        for diagnostic in found { refusals.push(diagnostic.clone()) }
+    }
+    for refusal in refusals {
+        let said: str = refusal.trim_view().to_owned()
+        if said.ends_with(ASKS_FOR_FETCH) { return .Some(said) }
+    }
+    .None
+}
+
+/// The download didn't help. `asked` is the refusal that called for it; `answer` is the
+/// run that shows why: the fetch that failed, or the run after it that was refused again.
+pub fn fetch_failed(asked: str, answer: Ran, context: Context) -> Outcome {
+    let words: str = match wants_fetch(answer) {
+        .Some(again) => again.clone(),
+        .None => own_words(answer),
+    }
+    let said = in_exercise_folder(words, context)
+    let why: str = if said == "" {
+        "Nothing (${status_of(answer)})."
+    } else {
+        tidied(said, context)
+    }
+    let name = package_of(asked)
+    let package: str = if name == "" { "a Blood package" } else { "Blood's `$name` package" }
+    let text = "This exercise uses $package, which has to be downloaded once. Blood could not fetch it:\n\n$why\n\nCheck your network connection, then press r (or run ./learn-blood run) again."
+    Outcome.new(.NotFetched, text)
+}
+
+/// "" when the message names none.
+priv fn package_of(asked: str) -> str {
+    let .Some(at) = (try asked.find(NAMES_PACKAGE)).ok() else { return "" }
+    let rest: str = asked[at + NAMES_PACKAGE.len()..].clone()
+    rest.split(" ")[0].clone()
+}

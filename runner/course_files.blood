@@ -1,0 +1,108 @@
+/// File access shared by the runner, with errors that are ready to print, and the
+/// toolchain pin in package manifests.
+namespace learn.course
+
+pub fn io_error(what: str, e: std.sys.IoError) -> Error {
+    Error { text: "Could not $what: ${e.kind.message()}." }
+}
+
+pub fn path_exists(path: str) -> bool needs { std.sys.Fs } fails { Error } {
+    try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        e => fail io_error("look for $path", e)
+    }
+}
+
+pub fn read_file(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    let bytes = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        e => fail io_error("read $path", e)
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+/// Replaces `path` in one step (temporary file, then rename), making its folder first.
+pub fn write_file(path: str, text: str) needs { std.sys.Fs } fails { Error } {
+    let parent = std.path.parent(path) ?? "."
+    let bytes = std.bytes.of_str(text)
+    try {
+        std.sys.Fs.make_dir_all(parent)?
+        std.sys.Fs.write_atomic(path, bytes)?
+    } catch {
+        e => fail io_error("write $path", e)
+    }
+}
+
+priv fn entries_in(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { Error } {
+    if !path_exists(dir)? { return [] }
+    try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        e => fail io_error("list $dir", e)
+    }
+}
+
+/// Folder names directly under `dir`, sorted, without hidden ones; a missing folder has none.
+pub fn folders_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let names: Vec<str> = []
+    for e in entries_in(dir)? {
+        if e.kind is std.sys.FileKind.Dir && !e.name.starts_with(".") {
+            names.push(e.name.clone())
+        }
+    }
+    names.sort()
+    names
+}
+
+/// Every file below `dir`, relative to it and sorted, skipping hidden files and folders.
+pub fn files_under(dir: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let found: Vec<str> = []
+    collect_files(dir, "", mut found)?
+    found.sort()
+    found
+}
+
+priv fn collect_files(dir: str, prefix: str, mut found: Vec<str>)
+    needs { std.sys.Fs } fails { Error } {
+    for e in entries_in(dir)? {
+        if e.name.starts_with(".") { continue }
+        if e.kind is std.sys.FileKind.Dir {
+            collect_files("$dir/${e.name}", "$prefix${e.name}/", mut found)?
+        } else {
+            found.push("$prefix${e.name}")
+        }
+    }
+}
+
+/// Where `toolchain:` starts in a manifest, passing over lines that are comments.
+priv fn pin_key(manifest: str) -> Option<u64> {
+    let start: u64 = 0
+    for line in manifest.split("\n") {
+        if !line.trim().starts_with("//") {
+            if (try line.find("toolchain:")).ok() is .Some(at) { return .Some(start + at) }
+        }
+        start += line.len() + 1
+    }
+    .None
+}
+
+/// Where the quoted value of `toolchain:` sits in a manifest.
+priv fn pin_span(manifest: str) -> Option<(u64, u64)> {
+    let .Some(key) = pin_key(manifest) else { return .None }
+    let .Some(open) = (try manifest.find_from("\"", key)).ok() else { return .None }
+    let .Some(close) = (try manifest.find_from("\"", open + 1)).ok() else { return .None }
+    .Some((open + 1, close))
+}
+
+pub fn pin_of(manifest: str) -> Option<str> {
+    let .Some(span) = pin_span(manifest) else { return .None }
+    .Some(manifest[span.0..span.1].clone())
+}
+
+/// The manifest with its pin replaced; unchanged when it has none.
+pub fn with_pin(manifest: str, pin: str) -> str {
+    let .Some(span) = pin_span(manifest) else { return manifest.clone() }
+    "${manifest[0..span.0]}${pin}${manifest[span.1..]}"
+}

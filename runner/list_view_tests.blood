@@ -1,0 +1,155 @@
+namespace learn.list
+
+priv fn tiny() -> learn.course.Course needs { std.sys.Fs } fails { learn.course.Error } {
+    learn.course.write_tiny_course("/p")?
+    learn.course.load("/p")?
+}
+
+priv fn vivid() -> learn.style.Style { learn.style.Style { color: true, unicode: true } }
+
+priv fn open_state(at: u64, confirming: bool) -> ListState {
+    ListState { filter: .All, at, top: 0, confirming, notice: "" }
+}
+
+priv fn visible(rows: Vec<str>) -> str {
+    let out: str = ""
+    for row in rows {
+        out.push(learn.style.clean(row))
+        out.push("\n")
+    }
+    out
+}
+
+test "the list fits every window" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        c.topics[0].title = "日本日本日本日本日本日本日本日本日本日本日本日本"
+        c.exercises[1].concept = "日本日本日本日本日本日本日本日本日本日本日本日本"
+        let p = learn.progress.open(c)
+        p.set_done("one1", true)?
+        let widths: Vec<u64> = [40, 60, 80, 120, 200]
+        let heights: Vec<u64> = [10, 15, 24, 50]
+        for cols in widths {
+            for rows in heights {
+                let state = open_state(1, false)
+                let out = list_screen(c, p, vivid(), mut state, learn.term.Size { cols, rows }).lines
+                assert out.len() == rows
+                for row in out { assert learn.style.text_width(learn.style.clean(row)) <= cols }
+                let seen = visible(out)
+                assert seen.contains("add1") && seen.contains("Exercises")
+                assert seen.contains("move") && seen.contains("back")
+            }
+        }
+    }
+}
+
+test "a list scrolled into a topic keeps its title on the first row" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let p = learn.progress.open(c)
+        let state = open_state(3, false)
+        let out = list_screen(c, p, vivid(), mut state, learn.term.Size { cols: 80, rows: 10 }).lines
+        let seen = visible(out)
+        assert seen.contains("Basics") && seen.contains("two1") && seen.contains("many1")
+        assert !seen.contains("add1")
+    }
+}
+
+test "the reset question names the exercise in every window" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let p = learn.progress.open(c)
+        let widths: Vec<u64> = [40, 80, 200]
+        let heights: Vec<u64> = [10, 24]
+        for cols in widths {
+            for rows in heights {
+                let state = open_state(1, true)
+                let out = list_screen(c, p, vivid(), mut state, learn.term.Size { cols, rows }).lines
+                assert out.len() == rows
+                for row in out { assert learn.style.text_width(learn.style.clean(row)) <= cols }
+                let seen = visible(out)
+                assert seen.contains("Reset add1?") && seen.contains("keep my work")
+            }
+        }
+    }
+}
+
+test "without colour or UTF-8 the list is plain ASCII" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let p = learn.progress.open(c)
+        p.set_done("one1", true)?
+        let state = open_state(1, false)
+        let size = learn.term.Size { cols: 80, rows: 24 }
+        let out = list_screen(c, p, learn.style.Style { color: false }, mut state, size).lines
+        for row in out { assert !row.contains("\x1b") }
+        let seen = visible(out)
+        for i in 0..seen.len() { assert seen.byte(i) < 128 }
+    }
+}
+
+test "the arrows stand clear of their label" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let p = learn.progress.open(c)
+        let state = open_state(0, false)
+        let size = learn.term.Size { cols: 80, rows: 24 }
+        let drawn = list_screen(c, p, vivid(), mut state, size).lines
+        assert visible(drawn).contains("↑↓  move")
+        let ascii = list_screen(c, p, learn.style.Style { color: false }, mut state, size).lines
+        assert visible(ascii).contains("up/down move")
+    }
+}
+
+test "a notice stands above the keys" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let p = learn.progress.open(c)
+        let state = open_state(0, false)
+        state.notice = "Nothing was reset."
+        let out = list_screen(c, p, vivid(), mut state, learn.term.Size { cols: 80, rows: 24 }).lines
+        assert learn.style.clean(out[22]).contains("Nothing was reset.")
+        assert learn.style.clean(out[23]).contains("back")
+    }
+}
+
+test "a tall window starts with a blank row" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let p = learn.progress.open(c)
+        let state = open_state(0, false)
+        let out = list_screen(c, p, vivid(), mut state, learn.term.Size { cols: 80, rows: 28 }).lines
+        assert out.len() == 28
+        assert out[0] == ""
+        assert learn.style.clean(out[1]).contains("Exercises")
+        assert learn.style.clean(out[27]).contains("back")
+    }
+}
+
+test "rows show solved, current and selected by mark as well as colour" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let p = learn.progress.open(c)
+        p.set_done("one1", true)?
+        let style = vivid()
+        let ascii = learn.style.Style { color: false }
+        assert item_line(c, p, style, 0, false, 1, 5, 80).text() == "  ✓  one1   returning"
+        assert item_line(c, p, style, 1, true, 1, 5, 80).text() == "▌ ◆  add1   tests  you are here"
+        assert item_line(c, p, style, 2, false, 1, 5, 80).text() == "  ○  two1   types"
+        assert item_line(c, p, ascii, 1, true, 1, 5, 80).text() == "> *   add1   tests  you are here"
+        assert item_line(c, p, ascii, 0, false, 1, 5, 80).text() == "  ok  one1   returning"
+        let heading = topic_line(c, p, style, 0, 1, 80).text()
+        assert heading.starts_with("Basics  ") && heading.ends_with("  1/3")
+    }
+}
+
+test "the table for pipes is unchanged" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let p = learn.progress.open(c)
+        p.set_done("one1", true)?
+        p.go_to("add1")?
+        let expected: str = "  done     one1   Basics: returning\n* pending  add1   Basics: tests\n  pending  two1   Basics: types\n  pending  many1  More: files\n1 of 4 done. * is the current exercise.\n"
+        assert table(c, p) == expected
+    }
+}

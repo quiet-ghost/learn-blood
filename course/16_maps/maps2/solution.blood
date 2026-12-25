@@ -1,0 +1,44 @@
+// maps2: Counting
+//
+// A map holds one value for each key. Inserting under a key that is already there replaces the
+// old value:
+//     stock.insert("eggs", 12)
+//     stock.insert("eggs", 6)     // "eggs" is now 6, not 18
+// So to add to what is stored, read the old value first, then insert the new one. This matters
+// for every count or running total: forget the old value and nothing warns you.
+//
+// The map keeps its own copy of each key, hence the `.clone()` on a borrowed name.
+//
+// Your task: a class votes on where to go. `count_votes` should give every place the number of
+// votes it got.
+
+namespace maps2
+
+fn count_of(tally: Map<str, u64>, place: str) -> u64 {
+    let .Some(count) = tally.get_view(place) else { return 0 }
+    count
+}
+
+fn count_votes(votes: Vec<str>) -> Map<str, u64> {
+    let tally: Map<str, u64> = Map.new()
+    for place in votes {
+        let so_far = count_of(tally, place)
+        tally.insert(place.clone(), so_far + 1)
+    }
+    tally
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "every vote counts" {
+    let tally = count_votes(["zoo", "beach", "zoo", "farm", "zoo", "farm"])
+    assert count_of(tally, "zoo") == 3
+    assert count_of(tally, "farm") == 2
+    assert count_of(tally, "beach") == 1
+    assert count_of(tally, "museum") == 0
+    assert tally.len() == 3
+}
+
+test "no votes, no places" {
+    assert count_votes([]).len() == 0
+}

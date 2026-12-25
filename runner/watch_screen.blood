@@ -1,0 +1,160 @@
+// Turning what watch mode knows into rows of the right width.
+namespace learn.watch
+
+pub struct View {
+    pub crumbs: Vec<learn.ui.Crumb>,
+    pub done: u64,
+    pub total: u64,
+    pub status: Status,
+    pub path: str,
+    pub shown: Shown,
+    // The result belongs to an earlier save.
+    pub faded: bool,
+    pub hint: str,
+    // The exercise a reset is being asked about, "" when none.
+    pub question: str,
+    pub manual: bool,
+    pub passed: bool,
+    pub lesson: Vec<str>,
+    pub notice: str,
+}
+
+// Where to read about the current topic: its lesson, then the guide.
+pub fn lesson_parts(c: learn.course.Course, i: u64) -> Vec<str> {
+    let topic = c.exercises[i].topic
+    let lesson: str = "Lesson: ${c.lesson_path(i)}"
+    let docs: str = "Docs: blood guide ${c.topics[topic].guide}"
+    [lesson, docs]
+}
+
+pub fn lesson_line(parts: Vec<str>) -> str {
+    std.text.join(parts, "   ")
+}
+
+// One row when it fits, else each part on its own.
+priv fn lesson_rows(parts: Vec<str>, width: u64) -> Vec<learn.ui.Line> {
+    let line: str = lesson_line(parts)
+    if learn.style.text_width(line) <= width { return wrapped(line, .Faint, width) }
+    let rows: Vec<learn.ui.Line> = []
+    for part in parts {
+        for row in wrapped(part, .Faint, width) { rows.push(row.clone()) }
+    }
+    rows
+}
+
+priv fn key_hint(key: str, label: str) -> learn.ui.Hint {
+    learn.ui.Hint { key: key.clone(), label: label.clone() }
+}
+
+// Two groups: working on the exercise, then moving about. Stacked, they are two rows.
+priv fn command_hints(passed: bool, next: bool, why: bool) -> Vec<Vec<learn.ui.Hint>> {
+    let first: Vec<learn.ui.Hint> = []
+    if passed && next { first.push(key_hint("n", "next")) }
+    first.push(key_hint("h", "hint"))
+    // A pass has nothing to explain. A failure without an explanation leaves the room of
+    // `w why` empty, so the other keys stay where they are.
+    if !passed { first.push(if why { key_hint("w", "why") } else { key_hint(" ", "   ") }) }
+    first.push(key_hint("t", "lesson"))
+    first.push(key_hint("r", "rerun"))
+    first.push(key_hint("e", "edit"))
+    let second: Vec<learn.ui.Hint> = [
+        key_hint("l", "list"),
+        key_hint("c", "check all"),
+        key_hint("x", "reset"),
+        key_hint("q", "quit"),
+    ]
+    let groups: Vec<Vec<learn.ui.Hint>> = [first, second]
+    groups
+}
+
+priv fn question_hints() -> Vec<Vec<learn.ui.Hint>> {
+    let group: Vec<learn.ui.Hint> = [key_hint("y", "reset"), key_hint("any other key", "keep my work")]
+    let groups: Vec<Vec<learn.ui.Hint>> = [group]
+    groups
+}
+
+priv fn key_rows(v: View, width: u64, s: learn.style.Style) -> Vec<learn.ui.Line> {
+    let rows: Vec<learn.ui.Line> = []
+    if v.manual {
+        for row in wrapped("Manual mode: saving does not check, press r.", .Tone(.Wait), width) {
+            rows.push(row.clone())
+        }
+    }
+    let hints = command_hints(v.passed, v.shown.following.is_some(), v.shown.why.is_some())
+    // While the pass is checked again, `n` keeps its place but doesn't invite.
+    for row in learn.ui.key_hints(hints, width, s) {
+        rows.push(if v.faded { quieted(row) } else { row.clone() })
+    }
+    rows
+}
+
+// The row with its green keys faint.
+priv fn quieted(row: learn.ui.Line) -> learn.ui.Line {
+    let line = learn.ui.Line.new()
+    for span in row.spans {
+        let ink: learn.ui.Ink = if span.ink is .Strong(.Good) { .Faint } else { span.ink }
+        line.push(span.text, ink)
+    }
+    line
+}
+
+priv fn dimmed(rows: Vec<learn.ui.Line>, faded: bool) -> Vec<learn.ui.Line> {
+    if faded { learn.ui.faded(rows) } else { rows.clone() }
+}
+
+priv fn add_result(mut p: Parts, v: View) {
+    let w = p.width
+    let s = p.style
+    let old = v.faded
+    p.output = dimmed(output_block(v.shown.output, w, s), old)
+    if v.shown.why is .Some(e) {
+        p.explanation = dimmed(explanation_card(e, true, w, s), old)
+        p.pointer = dimmed(explanation_row(e, w), old)
+    }
+    p.learned = dimmed(learned_card(v.shown.learned, w, s), old)
+    p.learned_pointer = dimmed(learned_row(v.shown.learned, w), old)
+    p.compare = dimmed(compare_block(v.shown.compare, w), old)
+    p.complete = dimmed(topic_block(v.shown.complete, w, s), old)
+    if v.shown.finished is .Some(done) {
+        p.course = dimmed(course_card(done, true, w, s), old)
+        p.course_small = dimmed(course_card(done, false, w, s), old)
+        p.course_line = dimmed(course_row(w, s), old)
+    }
+    if v.shown.following is .Some(next) {
+        p.action = dimmed(action_block(next, true, w, s), old)
+        p.action_short = dimmed(action_block(next, false, w, s), old)
+    }
+}
+
+priv fn parts_of(v: View, f: learn.ui.Frame, s: learn.style.Style) -> Parts {
+    let w = f.width
+    let p = Parts { width: w, style: s }
+    let right = learn.ui.Line.of("${v.done}", .Plain)
+    right.push(" of ${v.total}", .Faint)
+    p.head = learn.ui.header(v.crumbs, right, v.done, v.total, f, s)
+    p.status = status_block(v.status, w, s)
+    p.path = path_block(v.path, w)
+    if !v.notice.is_empty() { p.notice = wrapped(v.notice, .Tone(.Wait), w) }
+    if !v.question.is_empty() {
+        p.question = learn.ui.reset_card(v.question, w, s)
+        let asked: str = "Reset ${v.question}? Your changes to its files will be lost. (y/n)"
+        p.question_row = wrapped(asked, .Tone(.Bad), w)
+        p.keys = learn.ui.key_hints(question_hints(), w, s)
+        return p
+    }
+    add_result(mut p, v)
+    p.hint = hint_card(v.hint, w, s)
+    if !v.hint.is_empty() {
+        let parts: Vec<learn.reader.Part> = [learn.reader.Part.Prose(v.hint.clone())]
+        p.hint_rows = learn.reader.rendered(parts, w, s)
+    }
+    p.lesson = lesson_rows(v.lesson, w)
+    p.keys = key_rows(v, w, s)
+    p
+}
+
+pub fn screen(v: View, style: learn.style.Style, cols: u64, rows: u64) -> Vec<str> {
+    let f = learn.ui.frame_for(cols, rows)
+    let layout = compose(parts_of(v, f, style), rows.saturating_sub(f.top))
+    learn.ui.page(layout.head, layout.body, layout.foot, f, style)
+}

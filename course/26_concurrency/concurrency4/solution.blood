@@ -1,0 +1,61 @@
+// concurrency4: Giving up after a while
+//
+// Something you depend on can take far longer than you can wait, or never answer at all, and
+// without a limit your program hangs along with it. `with_timeout(d) { .. }` runs its block
+// and gives back its result. If the block is still going when the duration `d` has passed, it
+// is cancelled and `with_timeout` fails with `std.tasks.Timeout`, which you handle like any
+// other failure:
+//     let text = try {
+//         with_timeout(std.time.seconds(2)) { read_reply() }
+//     } catch {
+//         std.tasks.Timeout {} => "nothing"
+//     }
+//
+// Your task: a card till must not wait on a slow bank for ever. Give the bank 200 milliseconds
+// (`std.time.millis(200)`). When it takes longer, `pay` should return "try again".
+
+namespace concurrency4
+
+service Bank {
+    fn ask(amount: u64) -> str;
+}
+
+fn pay(amount: u64) -> str needs { std.tasks.Tasks, Bank } {
+    try {
+        with_timeout(std.time.millis(200)) { Bank.ask(amount) }
+    } catch {
+        std.tasks.Timeout {} => "try again"
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+// A bank that takes `delay_ms` of pretend time to answer.
+layer SlowBank(delay_ms: i64): Bank needs { std.sys.Clock } {
+    fn ask(amount: u64) -> str {
+        std.sys.Clock.sleep(std.time.millis(delay_ms))
+        "paid $amount"
+    }
+}
+
+test "a quick bank is believed" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, SlowBank(50) } {
+        assert pay(30) == "paid 30"
+        assert pay(7) == "paid 7"
+    }
+}
+
+test "a slow bank is given up on" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, SlowBank(900) } {
+        assert pay(30) == "try again"
+    }
+}
+
+test "the limit is 200 milliseconds" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, SlowBank(199) } {
+        assert pay(12) == "paid 12"
+    }
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, SlowBank(201) } {
+        assert pay(12) == "try again"
+    }
+}

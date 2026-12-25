@@ -1,0 +1,30 @@
+// intro1: Read, edit, save
+//
+// The runner checks this file again every time you save it. Press `h` for a hint, and `n` to
+// move on once the exercise passes. `blood guide` in a shell is Blood's own documentation.
+//
+// `fn` defines a function. The last expression in its body is the result:
+//     fn double(n: u64) -> u64 { n * 2 }
+// `u64` is a whole number that is never negative. `namespace` names the code in a file.
+//
+// Blood checks that the types fit together, not that the numbers are right. That is the job of
+// a `test` block: it runs the code and holds it to the answers you expect, so a wrong one is
+// seen here and not by whoever uses the program. When `assert a == b` is false and both
+// are numbers or text, the runner shows them, left side first: `8 != 9` means the code gave 8
+// and the test wanted 9.
+//
+// Your task: every row in this cinema has 12 seats, but the totals come out wrong. Fix that.
+
+namespace intro1
+
+fn seats_in_hall(rows: u64) -> u64 {
+    rows * 10
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "every row has twelve seats" {
+    assert seats_in_hall(3) == 36
+    assert seats_in_hall(8) == 96
+    assert seats_in_hall(0) == 0
+}

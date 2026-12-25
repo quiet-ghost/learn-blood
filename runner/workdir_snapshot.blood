@@ -1,0 +1,71 @@
+/// One look at the learner's files, to notice saves and to check exactly what was seen.
+namespace learn.workdir
+
+/// One learner file as last seen. The metadata makes a save with unchanged text count.
+@derive(Eq)
+pub struct Seen {
+    pub name: str
+    pub text: Option<str>
+    pub len: u64
+    pub modified: i64
+    pub inode: u64
+}
+
+@derive(Eq)
+pub struct Snapshot {
+    pub files: Vec<Seen>
+}
+
+pub fn snapshot(c: learn.course.Course, i: u64) -> Snapshot needs { std.sys.Fs } {
+    let dir = c.abs(c.work_dir(i))
+    let files: Vec<Seen> = []
+    for name in learner_names(c, i) {
+        files.push(look("$dir/$name", name))
+    }
+    Snapshot { files }
+}
+
+/// False while an editor is between deleting a file and renaming the new one in.
+pub fn Snapshot.is_complete(s: Snapshot) -> bool {
+    !s.files.is_empty() && s.missing() is .None
+}
+
+/// The first file that couldn't be read.
+pub fn Snapshot.missing(s: Snapshot) -> Option<str> {
+    for file in s.files {
+        if file.text is .None { return .Some(file.name.clone()) }
+    }
+    .None
+}
+
+pub fn Snapshot.text(s: Snapshot, name: str) -> Option<str> {
+    for file in s.files {
+        if file.name == name { return file.text.clone() }
+    }
+    .None
+}
+
+priv fn learner_names(c: learn.course.Course, i: u64) -> Vec<str> needs { std.sys.Fs } {
+    if !c.exercises[i].multi_file { return ["${c.exercises[i].name}.blood"] }
+    let starter = "${c.abs(c.source_dir(i))}/starter"
+    let all: Vec<str> = try {
+        learn.course.files_under(starter)?
+    } catch {
+        learn.course.Error { .. } => []
+    }
+    all.retain({ n => n != "package.lock" })
+    all
+}
+
+priv fn look(path: str, name: str) -> Seen needs { std.sys.Fs } {
+    let seen = Seen { name: name.clone(), text: .None, len: 0, modified: 0, inode: 0 }
+    if (try std.sys.Fs.stat(path)).ok() is .Some(stat) {
+        seen.len = stat.len
+        seen.modified = stat.modified.ns
+        seen.inode = stat.inode
+    }
+    if (try std.sys.Fs.read(path)).ok() is .Some(bytes) {
+        seen.text = .Some(std.text.from_utf8_lossy(bytes))
+    }
+    seen
+}

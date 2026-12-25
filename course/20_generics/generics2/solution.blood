@@ -1,0 +1,63 @@
+// generics2: A generic struct
+//
+// A struct can take a type parameter too, so that a container is written once and still knows
+// what it holds: putting the wrong kind of value in is refused. Each use picks the type:
+//     struct Pair<T> {
+//         left: T
+//         right: T
+//     }
+// `Pair<u64>` holds two numbers and `Pair<str>` two pieces of text. A function working on one
+// declares the parameter after its own name and passes it on:
+//     fn Pair.swap<T>(mut pair: Pair<T>) { .. }
+//
+// Your task: a `History` remembers readings in the order they arrive, but only numbers. A
+// greenhouse also wants to record words and `true`/`false` with it. Make `History` and its
+// functions work for any type.
+
+namespace generics2
+
+struct History<T> {
+    entries: Vec<T>
+}
+
+fn History.new<T>() -> History<T> {
+    History { entries: [] }
+}
+
+fn History.record<T>(mut history: History<T>, move entry: T) {
+    history.entries.push(move entry)
+}
+
+fn History.count<T>(history: History<T>) -> u64 {
+    history.entries.len()
+}
+
+/// The newest entry, or `.None` before the first one.
+fn History.latest<T>(history: History<T>) -> Option<view T> {
+    if history.entries.is_empty() { return .None }
+    history.entries.get_view(history.entries.len() - 1)
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "temperatures" {
+    let temps: History<u64> = History.new()
+    assert temps.count() == 0
+    assert temps.latest() is .None
+    temps.record(18)
+    temps.record(21)
+    assert temps.count() == 2
+    assert temps.latest() is .Some(21)
+}
+
+test "vents and doors" {
+    let vents: History<str> = History.new()
+    vents.record("open")
+    vents.record("shut")
+    assert vents.latest() is .Some("shut")
+
+    let doors: History<bool> = History.new()
+    doors.record(true)
+    assert doors.count() == 1
+    assert doors.latest() is .Some(true)
+}

@@ -1,0 +1,45 @@
+// maps1: Looking things up
+//
+// A `Map` stores a value under a key, so you can find it by name without searching a list.
+// Here the key is a name and the value a number:
+//     let ages: Map<str, u64> = Map.new()
+//     ages.insert("Ada", 36)
+// The key you ask for may not be there, so `get_view` answers `.Some(value)` or `.None`, and
+// you can't forget to say what a missing key means. The "view" is a look at the value while it
+// stays in the map. Take a number out of it with
+// `let ... else`, since `??` and `if`/`else` won't mix a `view u64` with a plain `u64`:
+//     fn is_adult(ages: Map<str, u64>, name: str) -> bool {
+//         let .Some(age) = ages.get_view(name) else { return false }
+//         age >= 18
+//     }
+//
+// Your task: a cafe also sells cake, for 4. Put it on the menu. Then make `price_of` return
+// the price of an item, or 0 for something the cafe doesn't sell.
+
+namespace maps1
+
+fn menu() -> Map<str, u64> {
+    let prices: Map<str, u64> = Map.new()
+    prices.insert("tea", 2)
+    prices.insert("coffee", 3)
+    prices
+}
+
+fn price_of(prices: Map<str, u64>, item: str) -> u64 {
+    prices.get_view(item)
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "items on the menu" {
+    let prices = menu()
+    assert price_of(prices, "tea") == 2
+    assert price_of(prices, "coffee") == 3
+    assert price_of(prices, "cake") == 4
+}
+
+test "items the cafe does not sell cost nothing" {
+    let prices = menu()
+    assert price_of(prices, "soup") == 0
+    assert price_of(prices, "") == 0
+}

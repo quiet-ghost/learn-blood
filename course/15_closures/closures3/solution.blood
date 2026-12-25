@@ -1,0 +1,46 @@
+// closures3: sort_by and fold
+//
+// Sorting is the same work for any kind of item. Only you know which of two comes first, so
+// you hand that in. `a.cmp(b)` says whether `a` is less than, equal to or greater than `b`.
+// `sort_by` reorders a `Vec` in place, asking your closure that about pairs of items:
+//     boxes.sort_by { a, b => a.weight.cmp(b.weight) }    // lightest first
+// Plain numbers or text need no closure: `names.sort()` puts them smallest or A to Z first.
+// Swap `a` and `b` to get the reverse order. To settle a tie, add `.then(..)` with a second
+// comparison. `fold` boils a `Vec` down to one value. It starts from the value you give and
+// calls the closure with the result so far and the next item:
+//     let longest: u64 = words.fold(0) { best, w => std.num.max(best, w.len()) }
+//
+// Your task: a quiz night is over. `standings` should give the team names, most points first,
+// and teams with equal points in alphabetical order. Write `total_points` with `fold`.
+
+namespace closures3
+
+struct Team { name: str, points: u64 }
+
+fn standings(mut teams: Vec<Team>) -> Vec<str> {
+    teams.sort_by { a, b => b.points.cmp(a.points).then(a.name.cmp(b.name)) }
+    teams.map { t => t.name.clone() }
+}
+
+fn total_points(teams: Vec<Team>) -> u64 {
+    teams.fold(0) { sum, t => sum + t.points }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "points of all the teams together" {
+    let teams: Vec<Team> = [Team { name: "Owls", points: 7 }, Team { name: "Bees", points: 9 }]
+    assert total_points(teams) == 16
+    assert total_points([]) == 0
+}
+
+test "best first, ties by name" {
+    let teams: Vec<Team> = [
+        Team { name: "Owls", points: 7 },
+        Team { name: "Yaks", points: 2 },
+        Team { name: "Ants", points: 7 },
+        Team { name: "Bees", points: 9 },
+    ]
+    // `join` makes one string of a list, so that a failure shows the whole order.
+    assert std.text.join(standings(mut teams), " ") == "Bees Ants Owls Yaks"
+}

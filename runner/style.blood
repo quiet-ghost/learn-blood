@@ -1,0 +1,216 @@
+// What the terminal can do, and fitting text into columns.
+namespace learn.style
+
+/// How many colours the accent can be drawn with.
+@derive(Copy, Eq, Show)
+pub enum Depth { Sixteen, Indexed, Full }
+
+@derive(Copy)
+pub struct Style {
+    pub color: bool,
+    pub unicode: bool = false,
+    pub depth: Depth = .Sixteen,
+}
+
+/// Everything about the surroundings that decides the style.
+pub struct Surroundings {
+    pub tty: bool,
+    pub no_color: Option<str>,
+    pub term: Option<str>,
+    pub colorterm: Option<str>,
+    pub lc_all: Option<str>,
+    pub lc_ctype: Option<str>,
+    pub lang: Option<str>,
+}
+
+pub fn detect(s: Surroundings) -> Style {
+    let term: str = s.term.clone() ?? ""
+    let colorterm: str = s.colorterm.clone() ?? ""
+    let depth: Depth = if colorterm == "truecolor" || colorterm == "24bit" {
+        .Full
+    } else if has_256_colors(term) {
+        .Indexed
+    } else {
+        .Sixteen
+    }
+    // A pipe gets plain ASCII, whatever the locale says.
+    let unicode = s.tty && term != "dumb" && term != "linux" && utf8_locale(s)
+    Style { color: use_color(s.tty, s.no_color, s.term), unicode, depth }
+}
+
+priv fn has_256_colors(term: str) -> bool {
+    if term.contains("256color") { return true }
+    for name in ["xterm-ghostty", "ghostty", "foot", "alacritty", "xterm-kitty", "wezterm"] {
+        if term == name { return true }
+    }
+    false
+}
+
+// The first of the three that says anything decides, as in the C library.
+priv fn utf8_locale(s: Surroundings) -> bool {
+    for value in [s.lc_all.clone(), s.lc_ctype.clone(), s.lang.clone()] {
+        let said: str = value.clone() ?? ""
+        if said.is_empty() { continue }
+        let lower = ascii_lower(said)
+        return lower.contains("utf-8") || lower.contains("utf8")
+    }
+    false
+}
+
+priv fn ascii_lower(text: str) -> str {
+    let out: str = ""
+    for scalar in text.chars() {
+        let c: u32 = scalar
+        let lower: u32 = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        std.text.push_scalar(mut out, lower)
+    }
+    out
+}
+
+pub fn use_color(is_tty: bool, no_color: Option<str>, term: Option<str>) -> bool {
+    if !is_tty || no_color.is_some() { return false }
+    if term is .Some(name) { name != "dumb" } else { true }
+}
+
+// How many terminal columns one character takes on its own.
+pub fn char_width(c: u32) -> u64 {
+    std.text.char_width(std.text.Char(c))
+}
+
+// The same with the character that follows: U+FE0F asks for the emoji form, two columns wide.
+// Counting it with the character before keeps a cut from parting them.
+pub fn cell_width(c: u32, next: u32) -> u64 {
+    let own = char_width(c)
+    if next == 0xFE0F && own == 1 { 2 } else { own }
+}
+
+priv fn scalars(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for scalar in text.chars() {
+        let c: u32 = scalar
+        out.push(c)
+    }
+    out
+}
+
+priv fn width_at(chars: [u32], at: u64) -> u64 {
+    let next: u32 = if at + 1 < chars.len() { chars[at + 1] } else { 0 }
+    cell_width(chars[at], next)
+}
+
+// Program output can hold tabs and escape codes, which would break the layout.
+pub fn clean(line: str) -> str {
+    let out: str = ""
+    let escape: u8 = 0
+    for scalar in line.chars() {
+        let c: u32 = scalar
+        if escape == 1 {
+            escape = if c == '[' { 2 } else { 0 }
+        } else if escape == 2 {
+            if c >= 0x40 && c <= 0x7E { escape = 0 }
+        } else if c == 27 {
+            escape = 1
+        } else if c == '\t' {
+            let spaces = 4 - text_width(out) % 4
+            out.push(std.text.repeat(" ", spaces))
+        } else if c >= 32 && (c < 127 || c >= 160) {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out
+}
+
+pub fn text_width(text: str) -> u64 {
+    let chars = scalars(text)
+    let total: u64 = 0
+    for i in 0..chars.len() { total += width_at(chars, i) }
+    total
+}
+
+// Splits one line into rows of at most `width` columns, between words where it can. Always
+// returns at least one row. A numbered source line is cut at the column, to keep its layout.
+pub fn wrap(line: str, width: u64) -> Vec<str> {
+    let text = clean(line)
+    let at_words = !is_numbered(text)
+    fill(text, width, at_words)
+}
+
+// Whether the line starts like `16 | `.
+priv fn is_numbered(text: str) -> bool {
+    let at: u64 = 0
+    while at < text.len() && text.byte(at) == ' ' { at += 1 }
+    let first = at
+    while at < text.len() && text.byte(at) >= '0' && text.byte(at) <= '9' { at += 1 }
+    let tail: view str = text[at..]
+    at > first && tail.starts_with(" | ")
+}
+
+priv fn fill(text: str, width: u64, at_words: bool) -> Vec<str> {
+    let limit: u64 = if width == 0 { 1 } else { width }
+    let rows: Vec<str> = []
+    let row: str = ""
+    let used: u64 = 0
+    // The last space in `row` that follows a word, so indentation is never a break.
+    let space: Option<u64> = .None
+    let word = false
+    let chars = scalars(text)
+    for i in 0..chars.len() {
+        let c: u32 = chars[i]
+        let step = width_at(chars, i)
+        if used > 0 && used + step > limit {
+            if at_words && c == ' ' && word {
+                rows.push(row.clone())
+                row = ""
+                used = 0
+                space = .None
+                word = false
+                continue
+            }
+            if space is .Some(at) {
+                rows.push(row[0..at].clone())
+                let rest: str = row[at + 1..].clone()
+                used = text_width(rest)
+                word = !rest.is_empty()
+                row = rest
+                space = .None
+            }
+            // Nothing to break at, or what is left is still too wide.
+            if used > 0 && used + step > limit {
+                rows.push(row.clone())
+                row = ""
+                used = 0
+                word = false
+            }
+        }
+        if c != ' ' {
+            word = true
+        } else if at_words && word {
+            space = .Some(row.len())
+        }
+        std.text.push_scalar(mut row, c)
+        used += step
+    }
+    // A space dropped at the very end leaves nothing for another row.
+    if !row.is_empty() || rows.is_empty() { rows.push(row) }
+    rows
+}
+
+// Like wrap, but cut at the column: code keeps its layout.
+pub fn cut(line: str, width: u64) -> Vec<str> {
+    fill(clean(line), width, false)
+}
+
+pub fn wrap_all(text: str, width: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    for line in text.lines() {
+        for row in wrap(line, width) { rows.push(row.clone()) }
+    }
+    rows
+}
+
+pub fn pad(text: str, width: u64) -> str {
+    let out: str = text.clone()
+    let used = text_width(text)
+    if used < width { out.push(std.text.repeat(" ", width - used)) }
+    out
+}

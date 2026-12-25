@@ -1,0 +1,37 @@
+// bytes2: Finding and slicing
+//
+// Taking apart a large input would be slow if every piece were a copy. `[u8]` is instead a
+// view of some bytes: they belong to someone else, and nothing is copied. `data[a..b]` is
+// the view from position `a` up to, not including, `b`. Leave out `b` to go to the end. To
+// look for one byte between two positions, use `find_byte`:
+//     let at = data.find_byte(0, data.len(), ':')
+// `':'` is the byte for that character. The result is the position of the first one, or the
+// end of the range you searched, here `data.len()`, when there is none.
+//
+// Your task: a sensor sends lines such as `temp=21`. `value_of` should return what follows
+// the first `=`. A line with no `=` has no value, so the result is empty.
+
+namespace bytes2
+
+fn value_of(line: [u8]) -> [u8] {
+    let at = line.find_byte(0, line.len(), '=')
+    line[at..]
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+// Turns bytes into text, so that a failed `assert` can show them.
+fn shown(data: [u8]) -> str {
+    std.text.from_utf8_lossy(data)
+}
+
+test "the value follows the first equals sign" {
+    assert shown(value_of(b"temp=21")) == "21"
+    assert shown(value_of(b"url=a=b")) == "a=b"
+}
+
+test "nothing to return" {
+    assert shown(value_of(b"name=")) == ""
+    assert shown(value_of(b"ready")) == ""
+    assert shown(value_of(b"")) == ""
+}

@@ -1,0 +1,49 @@
+// performance2: Reusing a buffer
+//
+// Making a new `Vec` in every round of a loop takes memory from the heap again and again, time
+// spent on finding and freeing memory instead of on the work.
+// One `Vec` can be emptied and filled instead: `clear()` removes the items and keeps the room.
+//     line.clear()
+//     line.push(7)
+// `Vec.with_capacity<u64>(16)` makes an empty `Vec` that already has room for 16 numbers.
+// A caller can make such a buffer once and lend it, as a `mut` parameter, to a function that
+// then needs no new memory at all.
+//
+// Your task: `daily_medians` finds the middle temperature of each day, which needs a sorted
+// copy of that day's readings. It makes a new `Vec` for every day. Do the sorting in
+// `sorted`, the buffer that the caller lends, so that the budget of zero is kept.
+
+namespace performance2
+
+/// Every day has at least one reading.
+fn daily_medians(week: Vec<Vec<u64>>, mut sorted: Vec<u64>, mut medians: Vec<u64>) {
+    medians.clear()
+    for day in week {
+        let copy = day.clone()
+        copy.sort_unstable()
+        medians.push(copy[copy.len() / 2])
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+@budget(max_heap_allocs: 0)
+priv fn medians_on_a_budget(week: Vec<Vec<u64>>, mut sorted: Vec<u64>, mut medians: Vec<u64>) {
+    daily_medians(week, mut sorted, mut medians)
+}
+
+test "middle temperatures, with no new memory" {
+    let week: Vec<Vec<u64>> = [[18, 12, 15], [21], [9, 30, 11, 14, 10]]
+    let quiet: Vec<Vec<u64>> = [[7, 5]]
+    let closed: Vec<Vec<u64>> = []
+    let sorted = Vec.with_capacity<u64>(8)
+    let medians = Vec.with_capacity<u64>(8)
+
+    medians_on_a_budget(week, mut sorted, mut medians)
+    assert medians == [15, 21, 11]
+    // The buffers still hold the last results when they are used again.
+    medians_on_a_budget(quiet, mut sorted, mut medians)
+    assert medians == [7]
+    medians_on_a_budget(closed, mut sorted, mut medians)
+    assert medians == []
+}

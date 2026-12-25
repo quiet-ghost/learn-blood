@@ -1,0 +1,182 @@
+namespace learn.verify
+
+priv fn problems_of(c: learn.course.Course) -> Vec<str> needs { std.sys.Fs } fails { learn.course.Error } {
+    let found: Vec<str> = []
+    course_problems(c, mut found)?
+    for i in 0..c.exercises.len() {
+        let _ = exercise_problems(c, i, mut found)?
+    }
+    found
+}
+
+priv fn mentions(found: Vec<str>, text: str) -> bool {
+    for line in found {
+        if line.contains(text) { return true }
+    }
+    false
+}
+
+test "the examples of a lesson are its blood blocks only" {
+    let lesson = "# T\n\n```blood\nfn a() { }\n```\n\n```text\nbroken\n```\n\n```blood\ntest \"b\" { }\n```\n"
+    assert blood_blocks(lesson) == .Some(["fn a() { }\n", "test \"b\" { }\n"])
+    assert blood_blocks("```blood\nfn a() { }\n") == .None
+    assert own_namespace("// note\nnamespace shop.cart\n") == .Some("shop.cart")
+    assert own_namespace("fn a() { }\n") == .None
+}
+
+test "a sound course has no problems" {
+    provide { std.sys.MemFs } {
+        learn.course.write_tiny_course("/p")?
+        let c = learn.course.load("/p")?
+        assert problems_of(c)?.len() == 0
+    }
+}
+
+test "broken parts are each reported" {
+    provide { std.sys.MemFs } {
+        learn.course.write_tiny_course("/p")?
+        learn.course.write_file("/p/course/01_basics/one1/solution.blood", "// one1: x\nnamespace one1\n")?
+        learn.course.write_file("/p/course/01_basics/two1/starter.blood", "namespace two1\n")?
+        learn.course.write_file("/p/course/01_basics/extra/starter.blood", "x")?
+        learn.course.write_file("/p/course/02_more/many1/starter/package.blood", "Package { name: \"many1\", toolchain: \"0.0.1\" }\n")?
+        std.sys.Fs.remove("/p/course/01_basics/add1/hint.md")?
+        learn.course.write_file("/p/course/01_basics/one1/hint.md", " \n\n")?
+        let c = learn.course.load("/p")?
+        let found = problems_of(c)?
+        assert mentions(found, "01_basics/extra: not listed")
+        assert mentions(found, "one1: the tests in one1.blood differ")
+        assert mentions(found, "two1: line 1")
+        assert mentions(found, "two1: the starter has no")
+        assert mentions(found, "add1: hint.md is missing")
+        assert mentions(found, "one1: hint.md is empty")
+        assert mentions(found, "many1: starter/package.blood must say")
+    }
+}
+
+test "notes, explanations and rules are checked" {
+    provide { std.sys.MemFs } {
+        learn.course.write_tiny_course("/p")?
+        std.sys.Fs.remove("/p/course/01_basics/one1/learned.md")?
+        learn.course.write_file("/p/course/01_basics/add1/learned.md", "\n")?
+        learn.course.write_file("/p/course/01_basics/two1/learned.md", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")?
+        std.sys.Fs.remove("/p/course/explanations/type_mismatch.md")?
+        learn.course.write_file("/p/course/explanations/bounds_check.md", "guide: nope\nWhat: a.\n")?
+        learn.course.write_file("/p/course/02_more/topic.json", r#"{ "title": "More", "guide": "std", "exercises": [
+  { "name": "many1", "concept": "files", "fails": "trap:bounds_check",
+    "rules": [ { "must": "fn missing", "say": "keep it" } ] } ] }"#)?
+        let c = learn.course.load("/p")?
+        let found = problems_of(c)?
+        assert mentions(found, "one1: learned.md is missing")
+        assert mentions(found, "add1: learned.md is empty")
+        assert mentions(found, "two1: learned.md is over 8 lines")
+        assert mentions(found, "two1: course/explanations/type_mismatch.md is missing")
+        assert mentions(found, "bounds_check.md: `nope` is not")
+        assert mentions(found, "bounds_check.md: has no `Why:` entry")
+        assert mentions(found, "many1: the starter breaks a rule: keep it")
+        assert mentions(found, "many1: the solution breaks a rule: keep it")
+    }
+}
+
+test "explanations keep to names of their own and name no version" {
+    provide { std.sys.MemFs } {
+        learn.course.write_tiny_course("/p")?
+        let text = "guide: language\n\nWhat: w.\nWhy: Blood 0.0.23.\nLook for: `fn last()`.\n\n---\nThe type of it.\n\n    fn one() -> u64 { 1 }      // fn two\n    fn one() -> u64 { 2 }\n    fn spare() { }\n"
+        learn.course.write_file("/p/course/explanations/bounds_check.md", text)?
+        let c = learn.course.load("/p")?
+        let found = problems_of(c)?
+        assert mentions(found, "bounds_check.md: names the version 0.0.23")
+        assert mentions(found, "course/explanations/bounds_check.md declares `last`, which many1 also declares")
+        assert mentions(found, "course/explanations/bounds_check.md declares `one`, which one1 also declares")
+        assert found.len() == 3
+    }
+}
+
+test "the code of an explanation is found, and its prose is not" {
+    let text = "A type of `fn a()` or \"move\".\n    struct B\n```\nenum C\n```\n"
+    assert code_in(text) == ["fn a()", "move", "    struct B", "enum C"]
+}
+
+test "declared names are the telling ones, part by part" {
+    let code = "struct Card { }\nfn Card.new() -> Card\nfn main() { }\nfn f<T>(x: T)\nconst MAX: u64 = 1\nlayer Clock.Fixed: Clock { }\n// fn hidden\nlet s = \"fn quoted\"\n"
+    assert declared_names(code) == ["Card", "Card", "MAX", "Clock", "Fixed"]
+}
+
+test "a version number has three parts" {
+    assert named_version("in Blood 0.0.23.") == .Some("0.0.23")
+    assert named_version("1.5 or 0..10, at 127.0.0.1") is .None
+}
+
+test "a failing starter needs its failure explained" {
+    let failed = learn.outcome.Outcome { kind: .Test, code: "", key: "deadlock", text: "t", passed: 0, total: 1 }
+    let missing = judge_outcome("e", .Fails { expected: .Test, explained: ["assert_failed"] }, failed)
+    assert missing == .Some("e: course/explanations/deadlock.md is missing, and this is how the starter fails")
+    assert judge_outcome("e", .Fails { expected: .Test, explained: ["deadlock"] }, failed) is .None
+    let nameless = learn.outcome.Outcome.new(.Test, "No test ran.")
+    assert judge_outcome("e", .Fails { expected: .Test, explained: ["deadlock"] }, nameless) is .Some(_)
+}
+
+test "clean reports an edited exercise and a stray file" {
+    provide { std.sys.MemFs } {
+        learn.course.write_tiny_course("/p")?
+        let c = learn.course.load("/p")?
+        let _ = learn.workdir.sync(c)?
+        let found: Vec<str> = []
+        clean_problems(c, [0, 1, 2, 3], false, mut found)?
+        assert found.len() == 0
+        learn.course.write_file("/p/exercises/01_basics/one1/one1.blood", "mine\n")?
+        learn.course.write_file("/p/exercises/notes.txt", "n\n")?
+        clean_problems(c, [0, 1, 2, 3], true, mut found)?
+        assert mentions(found, "one1.blood: differs")
+        assert mentions(found, "exercises/notes.txt")
+        assert found.len() == 2
+    }
+}
+
+test "a failing run is reported with its whole message" {
+    let failed = learn.outcome.Outcome.new(.Test, "test \"a\" failed.\n |\n3 | assert x == 2\n\n  values: 1 != 2")
+    let problem = judge_outcome("e", .Passes, failed)
+    assert problem == .Some("e: does not pass:\n    test \"a\" failed.\n     |\n    3 | assert x == 2\n\n      values: 1 != 2")
+}
+
+test "a package that can't be fetched is a problem of its own, whatever the run had to show" {
+    let unfetched = learn.outcome.Outcome.new(.NotFetched, "no network")
+    let want = Option<str>.Some("e: could not fetch the package it needs:\n    no network")
+    assert judge_outcome("e", .Passes, unfetched) == want
+    assert judge_outcome("e", .Clean, unfetched) == want
+    assert judge_outcome("e", .Caught { say: "s" }, unfetched) == want
+}
+
+test "a run is judged by what it had to show" {
+    let passed = learn.outcome.Outcome.new(.Passed, "The test passed.")
+    let refused = learn.outcome.Outcome {
+        kind: .Compile, code: "type_mismatch", key: "type_mismatch", text: "type_mismatch: x", passed: 0, total: 0,
+    }
+    assert judge_outcome("e", .Passes, passed) is .None
+    assert judge_outcome("e", .Passes, refused) is .Some(_)
+    assert judge_outcome("e", .Fails { expected: .Compile { code: "type_mismatch" }, explained: [] }, refused) is .None
+    assert judge_outcome("e", .Fails { expected: .Compile { code: "other" }, explained: [] }, refused) is .Some(_)
+    assert judge_outcome("e", .Fails { expected: .Test, explained: [] }, passed) is .Some(_)
+    assert judge_outcome("e", .Caught { say: "s" }, passed) is .Some(_)
+    assert judge_outcome("e", .Caught { say: "s" }, learn.outcome.Outcome.new(.Test, "f")) is .None
+}
+
+test "problems come out in course order, whatever order the runs end in" {
+    let runs = new_runs(4, false)
+    let early = end_run(mut runs, 2, "third")
+    assert early.len() == 0
+    let silent = end_run(mut runs, 1, "")
+    assert silent.len() == 0
+    let both = end_run(mut runs, 0, "first")
+    assert both == ["first", "third"]
+    let last = end_run(mut runs, 3, "fourth")
+    assert last == ["fourth"]
+    assert runs.finished == 4
+}
+
+test "there is a lane per processor, up to eight" {
+    assert lanes_for("processor\t: 0\nmodel name\t: x\nprocessor\t: 1\n") == 2
+    let many: str = ""
+    for _ in 0..12 { many.push("processor\t: 0\n") }
+    assert lanes_for(many) == 8
+    assert lanes_for("") == 8
+}

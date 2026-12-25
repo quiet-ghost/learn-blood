@@ -1,0 +1,69 @@
+// services5: A layer around a layer
+//
+// A layer can wrap another layer of the same service. It says `needs` of that service, and
+// inside it the service's name means the layer underneath:
+//     layer Greeter.Loud: Greeter needs { Greeter } {
+//         fn greet(name: str) -> str { "${Greeter.greet(name)}!" }
+//     }
+// `provide { Greeter.Polite, Greeter.Loud }` stacks them left to right. A call reaches the
+// last one listed first, and that one passes it down. Each layer adds one rule, and the
+// code that makes the call does not change.
+//
+// Your task: students get a tenth off the metered fare, but pay the airport fee in full.
+// Finish `Fare.Student`, then add it to the stack in `student_airport_run` where it belongs.
+
+namespace services5
+
+service Fare {
+    fn cents(km: u64) -> u64;
+}
+
+layer Fare.Meter: Fare {
+    fn cents(km: u64) -> u64 {
+        300 + km * 150
+    }
+}
+
+layer Fare.Airport: Fare needs { Fare } {
+    fn cents(km: u64) -> u64 {
+        Fare.cents(km) + 500
+    }
+}
+
+layer Fare.Student: Fare needs { Fare } {
+    fn cents(km: u64) -> u64 {
+        ?1: u64
+    }
+}
+
+fn airport_run(km: u64) -> u64 {
+    provide { Fare.Meter, Fare.Airport } {
+        Fare.cents(km)
+    }
+}
+
+fn student_airport_run(km: u64) -> u64 {
+    provide { Fare.Meter, Fare.Airport } {
+        Fare.cents(km)
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "an airport run" {
+    assert airport_run(10) == 2300
+    assert airport_run(0) == 800
+}
+
+test "the student rate on its own" {
+    provide { Fare.Meter, Fare.Student } {
+        assert Fare.cents(10) == 1620
+        assert Fare.cents(0) == 270
+    }
+}
+
+test "a student's airport run" {
+    assert student_airport_run(10) == 2120
+    assert student_airport_run(3) == 1175
+    assert student_airport_run(0) == 770
+}

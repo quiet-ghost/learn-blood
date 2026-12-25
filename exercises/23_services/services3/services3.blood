@@ -1,0 +1,51 @@
+// services3: A service of your own
+//
+// You can declare services too, for anything you may want to swap: prices, a database, a
+// mail sender. A `service` lists operations without bodies, and a `layer` gives them bodies:
+//     service Greeter { fn greet(name: str) -> str; }
+//     layer Greeter.Polite: Greeter {
+//         fn greet(name: str) -> str { "Good day, $name" }
+//     }
+// Code calls `Greeter.greet("Ada")` and says `needs { Greeter }`. `provide { Greeter.Polite }`
+// decides which layer answers, so the same code can be given a different one in a test.
+//
+// Your task: the till asks `Prices` what things cost. Write the layer `Prices.Cafe`:
+// tea costs 250, coffee 320, cake 400, and anything else 0.
+
+namespace services3
+
+service Prices {
+    fn price_of(item: str) -> u64;
+}
+
+fn bill(items: [str]) -> u64 needs { Prices } {
+    let total = 0
+    for item in items {
+        total += Prices.price_of(item)
+    }
+    total
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+// A test can bring a layer of its own.
+layer Prices.OneEach: Prices {
+    fn price_of(_item: str) -> u64 {
+        1
+    }
+}
+
+test "the cafe's prices" {
+    provide { Prices.Cafe } {
+        assert bill(["tea"]) == 250
+        assert bill(["coffee", "cake", "tea"]) == 970
+        assert bill(["soup", "tea"]) == 250
+        assert bill([]) == 0
+    }
+}
+
+test "the same till with other prices" {
+    provide { Prices.OneEach } {
+        assert bill(["coffee", "cake", "tea"]) == 3
+    }
+}

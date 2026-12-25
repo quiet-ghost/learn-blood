@@ -1,0 +1,26 @@
+{
+  "title": "Capstones",
+  "guide": "std",
+  "exercises": [
+    {
+      "name": "capstone1",
+      "concept": "a log summary",
+      "fails": "test"
+    },
+    {
+      "name": "capstone2",
+      "concept": "a saved to-do list",
+      "fails": "test"
+    },
+    {
+      "name": "capstone3",
+      "concept": "a calculator",
+      "fails": "test"
+    },
+    {
+      "name": "capstone4",
+      "concept": "a message format",
+      "fails": "test"
+    }
+  ]
+}

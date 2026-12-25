@@ -1,0 +1,42 @@
+// ownership8: `linear` values
+//
+// A `linear` value must be used up exactly once: it can't be copied or forgotten. Blood uses
+// this for open files and running tasks, so that none is left open by accident. You may move
+// it on to another function, and whoever has it last uses it up by taking it apart:
+//     linear struct RoomKey { room: u64 }
+//     fn hand_in(move key: RoomKey) -> u64 {
+//         let RoomKey { room } = move key
+//         room
+//     }
+// Every path through a function must do one or the other, or it is `linear_not_consumed`.
+//
+// Your task: a shop takes gift vouchers. Make `to_pay` use up every voucher it is given.
+
+namespace ownership8
+
+linear struct Voucher {
+    value: u64,
+}
+
+fn redeem(move voucher: Voucher) -> u64 {
+    let Voucher { value } = move voucher
+    value
+}
+
+fn to_pay(price: u64, move voucher: Voucher) -> u64 {
+    let value = redeem(move voucher)
+    if value >= price { 0 } else { price - value }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the voucher comes off the price" {
+    assert to_pay(30, Voucher { value: 10 }) == 20
+    assert to_pay(10, Voucher { value: 10 }) == 0
+    assert to_pay(5, Voucher { value: 10 }) == 0
+}
+
+test "a free item still takes the voucher" {
+    assert to_pay(0, Voucher { value: 10 }) == 0
+    assert to_pay(0, Voucher { value: 0 }) == 0
+}

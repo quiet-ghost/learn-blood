@@ -1,0 +1,91 @@
+{
+  "title": "Testing",
+  "guide": "testing",
+  "exercises": [
+    {
+      "name": "testing1",
+      "concept": "tests that catch mistakes",
+      "fails": "compile:typed_hole",
+      "tests": "learner",
+      "mutants": [
+        {
+          "find": "minutes <= 30",
+          "replace": "minutes < 30",
+          "say": "exactly 30 minutes is no longer free"
+        },
+        { "find": "minutes <= 30", "replace": "minutes <= 31", "say": "31 minutes is free" },
+        {
+          "find": "(minutes + 59) / 60",
+          "replace": "minutes / 60",
+          "say": "a started hour is not charged"
+        },
+        {
+          "find": "(minutes + 59) / 60",
+          "replace": "minutes / 60 + 1",
+          "say": "a stay of exactly one hour is charged as two"
+        },
+        {
+          "find": "DAY_CAP: u64 = 900",
+          "replace": "DAY_CAP: u64 = 1000",
+          "say": "a day can cost 1000 cents"
+        }
+      ]
+    },
+    {
+      "name": "testing2",
+      "concept": "testing failures and edges",
+      "fails": "test",
+      "tests": "learner",
+      "mutants": [
+        {
+          "find": "price > balance",
+          "replace": "price >= balance",
+          "say": "spending the whole balance is refused"
+        },
+        {
+          "find": "if price == 0 { fail .NothingToPay }",
+          "replace": "",
+          "say": "a price of 0 is accepted"
+        },
+        {
+          "find": "missing: price - balance",
+          "replace": "missing: price",
+          "say": "the missing amount is wrong"
+        },
+        {
+          "find": "fail .TooLittle { missing: price - balance }",
+          "replace": "fail .NothingToPay",
+          "say": "a price that is too high is refused as NothingToPay"
+        }
+      ]
+    },
+    {
+      "name": "testing3",
+      "concept": "seeded tests",
+      "fails": "compile:typed_hole",
+      "tests": "learner",
+      "mutants": [
+        {
+          "find": "{ 1 } else { 0 }",
+          "replace": "{ 0 } else { 0 }",
+          "say": "the left-over cents are lost"
+        },
+        {
+          "find": "{ 1 } else { 0 }",
+          "replace": "{ 1 } else { 1 }",
+          "say": "too much is collected"
+        },
+        {
+          "find": "(if i < left_over { 1 } else { 0 })",
+          "replace": "(if i == 0 { left_over } else { 0 })",
+          "say": "one person pays all the left-over cents"
+        },
+        { "find": "0..people", "replace": "1..people", "say": "one person gets no share" }
+      ]
+    },
+    { "name": "testing4", "concept": "property tests with verify", "fails": "test" },
+    { "name": "testing5", "concept": "requires and ensures", "fails": "trap:requires_violation" },
+    { "name": "testing6", "concept": "refined types", "fails": "compile:type_mismatch" },
+    { "name": "testing7", "concept": "model checking", "fails": "test" }
+  ]
+}

@@ -1,0 +1,109 @@
+// The decisions watch mode makes, without a terminal or files.
+namespace learn.watch
+
+// How long a file may be gone before it counts as missing: editors delete and rename.
+priv const MISSING_AFTER_NS: u64 = 1_000_000_000
+
+// What one look at the files says, compared with earlier looks.
+@derive(Copy)
+pub struct Look {
+    pub complete: bool,
+    pub same_as_before: bool,
+    pub same_as_checked: bool,
+    pub missing_ns: u64,
+    pub manual: bool,
+    // Asked for, so it runs even in manual mode or on unchanged files.
+    pub forced: bool,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Step { Idle, Settle, Check, Missing }
+
+pub fn after_look(l: Look) -> Step {
+    if !l.complete {
+        return if l.missing_ns >= MISSING_AFTER_NS { .Missing } else { .Settle }
+    }
+    if !l.forced && (l.same_as_checked || l.manual) { return .Idle }
+    // Two equal looks in a row: the save is over.
+    if l.same_as_before { .Check } else { .Settle }
+}
+
+// A check of text that is no longer on disk is restarted, except in manual mode.
+priv fn outdated(same_as_running: bool, manual: bool) -> bool {
+    !same_as_running && !manual
+}
+
+@derive(Copy, Eq, Show)
+pub enum Want {
+    Nothing,
+    Quit,
+    Next,
+    Hint,
+    List,
+    AskReset,
+    Reset,
+    Cancel,
+    Rerun,
+    Editor,
+    CheckAll,
+    Why,
+    Lesson,
+}
+
+pub fn want(key: learn.term.Key, confirming: bool) -> Want {
+    match key {
+        .CtrlC | .CtrlD | .Closed => .Quit,
+        .Char(c) => if confirming {
+            if c == 'y' || c == 'Y' { .Reset } else { .Cancel }
+        } else {
+            command_key(c)
+        },
+        _ => if confirming { .Cancel } else { .Nothing },
+    }
+}
+
+priv fn command_key(c: u32) -> Want {
+    if c == 'q' {
+        .Quit
+    } else if c == 'n' {
+        .Next
+    } else if c == 'h' {
+        .Hint
+    } else if c == 'l' {
+        .List
+    } else if c == 'x' {
+        .AskReset
+    } else if c == 'r' {
+        .Rerun
+    } else if c == 'e' {
+        .Editor
+    } else if c == 'c' {
+        .CheckAll
+    } else if c == 'w' {
+        .Why
+    } else if c == 't' {
+        .Lesson
+    } else {
+        .Nothing
+    }
+}
+
+// Saves what a finished check says. A check that could not run says nothing.
+pub fn record(mut p: learn.progress.Progress, name: str, kind: learn.outcome.Kind)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    if kind is .ToolFailed || kind is .NotFetched { return }
+    p.set_done(name, kind is .Passed)?
+}
+
+// Why `n` can't move on yet, if it can't.
+priv fn next_block(checking: bool, unchanged: bool, passed: bool) -> Option<str> {
+    if checking {
+        .Some("Still checking. Press n again when it passes.")
+    } else if !unchanged {
+        .Some("The file changed since the last check. Press r, then n.")
+    } else if !passed {
+        .Some("Not solved yet: n works once this exercise passes.")
+    } else {
+        .None
+    }
+}

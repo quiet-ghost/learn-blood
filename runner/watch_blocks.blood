@@ -1,0 +1,158 @@
+// The blocks of the watch screen, which the commands print too.
+namespace learn.watch
+
+priv const LEARNED_POINTER: str = "Make the window taller to see what you just learned."
+
+priv fn glyph(s: learn.style.Style, fancy: str, ascii: str) -> str {
+    if s.unicode { fancy.clone() } else { ascii.clone() }
+}
+
+priv fn wrapped(text: str, ink: learn.ui.Ink, width: u64) -> Vec<learn.ui.Line> {
+    learn.ui.wrap_line(learn.ui.Line.of(text, ink), width, 0)
+}
+
+// The badge and the sentence beside it, or below it where there is no room beside.
+priv fn status_block(status: Status, width: u64, s: learn.style.Style) -> Vec<learn.ui.Line> {
+    let badge = learn.ui.badge(status.word, status.tone, s)
+    let used = badge.width() + 2
+    let out: Vec<learn.ui.Line> = []
+    if used + 16 > width {
+        out.push(badge)
+        for row in wrapped(status.sentence, .Plain, width) { out.push(row.clone()) }
+        return out
+    }
+    let rows = wrapped(status.sentence, .Plain, width - used)
+    for i in 0..rows.len() {
+        let line = if i == 0 { badge.clone() } else { learn.ui.Line.new() }
+        line.push(std.text.repeat(" ", used - line.width()), .Plain)
+        line.join(rows[i])
+        out.push(line)
+    }
+    out
+}
+
+// All of the path: the learner needs it to open the file.
+priv fn path_block(path: str, width: u64) -> Vec<learn.ui.Line> {
+    wrapped(path, .Bold, width)
+}
+
+priv fn output_block(text: str, width: u64, s: learn.style.Style) -> Vec<learn.ui.Line> {
+    if text.is_empty() { return [] }
+    learn.ui.blood_output(text, width, s)
+}
+
+priv fn explanation_card(
+    e: learn.explain.Explanation,
+    keys: bool,
+    width: u64,
+    s: learn.style.Style,
+) -> Vec<learn.ui.Line> {
+    let corner = learn.ui.Line.new()
+    if keys && e.known && !e.more.is_empty() {
+        corner.push("w", .Bold)
+        corner.push(" more", .Faint)
+    }
+    let rows = learn.ui.labelled(e.short, .Wait, width.saturating_sub(4), s)
+    learn.ui.card(meaning_heading(e), rows, corner, .Wait, width, s)
+}
+
+// One row for a window the card doesn't fit.
+priv fn explanation_row(e: learn.explain.Explanation, width: u64) -> Vec<learn.ui.Line> {
+    if !e.known { return wrapped(meaning_pointer(e), .Faint, width) }
+    let line = learn.ui.Line.of("w", .Bold)
+    line.push(" explains what ${plain_name(e.name)} means", .Faint)
+    learn.ui.wrap_line(line, width, 2)
+}
+
+priv fn markdown_card(
+    title: str,
+    text: str,
+    tone: learn.ui.Tone,
+    width: u64,
+    s: learn.style.Style,
+) -> Vec<learn.ui.Line> {
+    if text.is_empty() { return [] }
+    let parts: Vec<learn.reader.Part> = [learn.reader.Part.Prose(text.clone())]
+    let rows = learn.reader.rendered(parts, width.saturating_sub(4), s)
+    learn.ui.card(title, rows, learn.ui.Line.new(), tone, width, s)
+}
+
+priv fn hint_card(text: str, width: u64, s: learn.style.Style) -> Vec<learn.ui.Line> {
+    markdown_card("Hint", text, .Info, width, s)
+}
+
+priv fn learned_card(text: str, width: u64, s: learn.style.Style) -> Vec<learn.ui.Line> {
+    markdown_card("What you just learned", text, .Good, width, s)
+}
+
+priv fn learned_row(text: str, width: u64) -> Vec<learn.ui.Line> {
+    if text.is_empty() { return [] }
+    wrapped(LEARNED_POINTER, .Faint, width)
+}
+
+priv fn compare_block(path: str, width: u64) -> Vec<learn.ui.Line> {
+    if path.is_empty() { return [] }
+    let line = learn.ui.Line.of("Compare with ", .Faint)
+    line.push(path, .Plain)
+    learn.ui.wrap_line(line, width, 0)
+}
+
+priv fn topic_block(text: str, width: u64, s: learn.style.Style) -> Vec<learn.ui.Line> {
+    if text.is_empty() { return [] }
+    let line = learn.ui.mark_lead(glyph(s, "◆", "*"), .Accent)
+    line.push("Topic complete", .Bold)
+    line.push("  ", .Plain)
+    line.push(text, .Faint)
+    learn.ui.wrap_line(line, width, 3)
+}
+
+// Whole topics on a row, as many as fit.
+priv fn packed(items: Vec<learn.ui.Line>, width: u64) -> Vec<learn.ui.Line> {
+    let out: Vec<learn.ui.Line> = []
+    let row = learn.ui.Line.new()
+    for item in items {
+        if row.width() > 0 && row.width() + 3 + item.width() > width {
+            out.push(row.clone())
+            row = learn.ui.Line.new()
+        }
+        if row.width() > 0 { row.push("   ", .Plain) }
+        row.join(item)
+    }
+    if row.width() > 0 { out.push(row) }
+    out
+}
+
+priv fn course_card(done: Finished, pips: bool, width: u64, s: learn.style.Style) -> Vec<learn.ui.Line> {
+    let inner = width.saturating_sub(4)
+    let rows = wrapped(done.numbers, .Plain, inner)
+    if pips {
+        rows.push(learn.ui.Line.new())
+        for row in packed(done.pips, inner) { rows.push(row.clone()) }
+        rows.push(learn.ui.Line.new())
+    }
+    for row in wrapped("You solved every exercise. Well done!", .Plain, inner) { rows.push(row.clone()) }
+    learn.ui.card("Course complete", rows, learn.ui.Line.new(), .Good, width, s)
+}
+
+priv fn course_row(width: u64, s: learn.style.Style) -> Vec<learn.ui.Line> {
+    let line = learn.ui.mark_lead(glyph(s, "◆", "*"), .Accent)
+    line.push("Course complete", .Bold)
+    line.push("  You solved every exercise. Well done!", .Faint)
+    learn.ui.wrap_line(line, width, 3)
+}
+
+priv fn next_title(next: Following) -> learn.ui.Line {
+    if next.topic.is_empty() { return learn.ui.Line.of("Next: ${next.name}", .Bold) }
+    let line = learn.ui.Line.of("Next topic: ${next.topic}", .Bold)
+    line.push("  ${next.name}", .Plain)
+    line
+}
+
+// The call to move on, with its key.
+priv fn action_block(next: Following, concept: bool, width: u64, s: learn.style.Style) -> Vec<learn.ui.Line> {
+    let line = learn.ui.Line.of(" n ", .Badge(.Good))
+    line.push("  ", .Plain)
+    line.join(next_title(next))
+    if concept { line.push("  ${next.concept}", .Faint) }
+    learn.ui.wrap_line(line, width, std.num.min(5, width / 2))
+}

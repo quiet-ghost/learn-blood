@@ -1,0 +1,78 @@
+// quiz4: The parcel desk
+//
+// The desk writes down each parcel as a JSON file, with the hour it arrived on the clock.
+// The `Storage` service says what a day on the shelf costs. The first day is free, and each
+// full day after it costs one daily fee: under 48 hours nothing is due, from 48 hours one fee,
+// from 72 hours two, and so on.
+//
+// The clock and the files are services, so the tests can let days pass in an instant and
+// touch no disk. That is how a rule about time gets checked to the hour.
+//
+// Your task: get the desk running. The tests want a layer `Storage.Desk` that charges 200 a
+// day, and the fees must follow the rule above.
+
+namespace quiz4
+
+@derive(Eq, Show)
+struct Parcel {
+    owner: str,
+    arrived: u64,
+}
+
+service Storage {
+    fn daily_fee() -> u64;
+}
+
+// The clock's reading in whole hours.
+priv fn hour_now() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() / 3_600_000_000_000
+}
+
+priv fn file_for(owner: str) -> str {
+    "/$owner.json"
+}
+
+fn receive(owner: str) needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let parcel = Parcel { owner: owner.clone(), arrived: hour_now() }
+    std.sys.Fs.write(file_for(owner), std.bytes.of_str(std.json.encode(parcel)))?
+}
+
+fn look_up(owner: str) -> Parcel
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad }
+{
+    std.json.decode<Parcel>(std.sys.Fs.read_text(file_for(owner))?)?
+}
+
+// What is due if `owner` collects the parcel now.
+fn fee_due(owner: str) -> u64
+    needs { std.sys.Clock, std.sys.Fs, Storage }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad }
+{
+    let parcel = look_up(owner)?
+    let days = (hour_now() - parcel.arrived) / 24
+    days * Storage.daily_fee()
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a parcel is written down with its hour" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Storage.Desk } {
+        std.sys.Clock.Test.advance(std.time.seconds(2 * 3600))
+        receive("Ada")?
+        assert look_up("Ada")? == Parcel { owner: "Ada", arrived: 2 }
+    }
+}
+
+test "fees start after the first day" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Storage.Desk } {
+        receive("Grace")?
+        assert fee_due("Grace")? == 0
+        std.sys.Clock.Test.advance(std.time.seconds(47 * 3600))
+        assert fee_due("Grace")? == 0
+        std.sys.Clock.Test.advance(std.time.seconds(3600))
+        assert fee_due("Grace")? == 200
+        std.sys.Clock.Test.advance(std.time.seconds(72 * 3600))
+        assert fee_due("Grace")? == 800
+    }
+}

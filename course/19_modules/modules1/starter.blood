@@ -1,0 +1,43 @@
+// modules1: Namespaces and dot paths
+//
+// A `namespace` line names everything below it, up to the next `namespace` line or the end of
+// the file. Two namespaces can each use the same simple name without clashing. There are no
+// imports: inside its own namespace a function goes by its short name, and from another one a
+// dot path says where it lives, so a reader never has to guess:
+//     namespace school.bell
+//     pub fn minutes_left(now: u64) -> u64 { 60 - now }
+//
+//     namespace school.board
+//     fn notice(now: u64) -> u64 { school.bell.minutes_left(now) }
+//
+// `pub` marks what other namespaces are meant to use.
+//
+// Your task: a cinema's ticket prices and snack prices each live in their own namespace. Make
+// `evening_total` add the price of one ticket and one snack box.
+
+namespace modules1.tickets
+
+pub fn price(age: u64) -> u64 {
+    if age < 16 { 6 } else { 10 }
+}
+
+namespace modules1.snacks
+
+pub fn price(size: u64) -> u64 {
+    size * 3
+}
+
+namespace modules1
+
+fn evening_total(age: u64, snack_size: u64) -> u64 {
+    price(age) + price(snack_size)
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a ticket and a snack box" {
+    assert evening_total(12, 1) == 9
+    assert evening_total(40, 2) == 16
+    assert evening_total(16, 3) == 19
+    assert evening_total(15, 0) == 6
+}

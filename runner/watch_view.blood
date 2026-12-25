@@ -1,0 +1,92 @@
+// Turning the state of watch mode into a screen.
+namespace learn.watch
+
+priv fn draw(
+    mut t: learn.term.Term,
+    c: learn.course.Course,
+    p: learn.progress.Progress,
+    style: learn.style.Style,
+    config: Config,
+    s: State,
+) needs { std.sys.Host } {
+    let size = learn.term.size()
+    let v = build_view(c, p, style, config, s)
+    learn.term.draw(mut t, screen(v, style, size.cols, size.rows), size)
+}
+
+priv fn crumbs_of(
+    c: learn.course.Course,
+    p: learn.progress.Progress,
+    index: u64,
+    style: learn.style.Style,
+) -> Vec<learn.ui.Crumb> {
+    let topic = c.exercises[index].topic
+    let title: str = c.topics[topic].title.clone()
+    let full = learn.ui.Line.of("$title ", .Plain)
+    full.join(learn.ui.topic_pips(c, p, topic, .Some(index), style))
+    let name = learn.ui.Line.of(c.exercises[index].name, .Bold)
+    let out: Vec<learn.ui.Crumb> = []
+    out.push(learn.ui.Crumb { full, short: learn.ui.Line.of(title, .Plain) })
+    out.push(learn.ui.Crumb { full: name.clone(), short: name })
+    out
+}
+
+priv fn build_view(
+    c: learn.course.Course,
+    p: learn.progress.Progress,
+    style: learn.style.Style,
+    config: Config,
+    s: State,
+) -> View needs { std.sys.Host } {
+    let trouble = s.missing || !s.failure.is_empty()
+    // While a check runs, the result of the save before stays on screen.
+    let last: Option<learn.outcome.Outcome> = if trouble {
+        .None
+    } else if s.result is .Some(o) {
+        .Some(o.clone())
+    } else {
+        s.previous.clone()
+    }
+    let shown = nothing_shown()
+    let passing = false
+    if last is .Some(o) {
+        let stale = s.result.is_some() && s.stale
+        shown = shown_of(o, s.why, s.learned, stale)
+        if o.kind is .Passed && !stale {
+            add_after_pass(mut shown, c, p, s.index, style)
+            passing = true
+        }
+    } else if !s.missing && !s.failure.is_empty() {
+        shown.output = s.failure.clone()
+    }
+    let question: str = if s.confirming { c.exercises[s.index].name.clone() } else { "" }
+    View {
+        crumbs: crumbs_of(c, p, s.index, style),
+        done: p.done_count(c),
+        total: c.exercises.len(),
+        status: status_of(s),
+        path: c.open_path(s.index),
+        shown,
+        faded: !trouble && earlier_save(s),
+        hint: hint_text(c, s),
+        question,
+        manual: config.manual,
+        passed: passing,
+        lesson: lesson_parts(c, s.index),
+        notice: s.notice.clone(),
+    }
+}
+
+// The result on screen is of an earlier save: a check is running, or manual mode waits for r.
+priv fn earlier_save(s: State) -> bool {
+    s.result.is_none() || s.stale
+}
+
+priv fn hint_text(c: learn.course.Course, s: State) -> str needs { std.sys.Host } {
+    if !s.show_hint { return "" }
+    try {
+        c.hint(s.index)?.trim()
+    } catch {
+        learn.course.Error { text } => text.clone(),
+    }
+}

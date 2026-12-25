@@ -1,0 +1,16 @@
+{
+  "title": "If",
+  "guide": "language",
+  "exercises": [
+    {
+      "name": "if1",
+      "concept": "if is an expression",
+      "fails": "test"
+    },
+    {
+      "name": "if2",
+      "concept": "and, or, not",
+      "fails": "trap:division_by_zero"
+    }
+  ]
+}

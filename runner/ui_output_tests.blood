@@ -1,0 +1,123 @@
+namespace learn.ui
+
+priv fn shown(text: str, width: u64) -> Vec<str> {
+    texts(blood_output(text, width, mono()))
+}
+
+test "a refusal shows its code, its position and a pointer" {
+    let text = "typed_hole: $$h0 : u64\n  borrow minutes : u64\n  --> exercises/t/s/s.blood:18:5\n   |\n18 |     ?1: u64"
+    assert shown(text, 76) == [
+        "typed_hole: $$h0 : u64",
+        "  borrow minutes : u64",
+        "    ╭─ exercises/t/s/s.blood:18:5",
+        " 18 │     ?1: u64",
+        "    │     ^",
+    ]
+    let rows = blood_output(text, 76, mono())
+    assert inked(rows[0], .Strong(.Bad)) == ["typed_hole"]
+    assert inked(rows[2], .Place) == ["s.blood:18:5"]
+    assert inked(rows[3], .Strong(.Bad)) == [" 18"]
+}
+
+test "without the glyphs the block keeps Blood's shape" {
+    let text = "typed_hole: m\n  --> exercises/t/s/s.blood:18:5\n   |\n18 |     ?1: u64"
+    assert texts(blood_output(text, 76, ascii())) == [
+        "typed_hole: m",
+        "   --> exercises/t/s/s.blood:18:5",
+        "    |",
+        " 18 |     ?1: u64",
+        "    |     ^",
+    ]
+}
+
+test "a failed assert has a mark, a bold name and two values" {
+    let text = "test \"a \"b\" c\" failed: an assert was false.\n  --> exercises/t/s/s.blood:30\n   |\n30 |     assert f(13) == 12\n  values: 13 != 12"
+    assert shown(text, 76) == [
+        "✗  test \"a \"b\" c\" failed: an assert was false.",
+        "    ╭─ exercises/t/s/s.blood:30",
+        " 30 │     assert f(13) == 12",
+        "    values: 13 != 12",
+    ]
+    let rows = blood_output(text, 76, mono())
+    assert inked(rows[0], .Bold) == ["\"a \"b\" c\""]
+    assert inked(rows[0], .Tone(.Bad)) == ["✗"]
+    assert inked(rows[3], .Strong(.Bad)) == ["13"]
+    assert inked(rows[3], .Strong(.Good)) == ["12"]
+}
+
+test "values are split only when one difference stands outside quotes" {
+    let quoted_one = blood_output("  values: \"a != b\" != \"c\"", 76, mono())
+    assert inked(quoted_one[0], .Strong(.Bad)) == ["\"a != b\""]
+    let two = blood_output("  values: a != b != c", 76, mono())
+    assert inked(two[0], .Strong(.Bad)) == []
+    assert two[0].text() == "  values: a != b != c"
+}
+
+test "values over several lines stay as they are" {
+    let text = "test \"a\" failed: m\n  values:\n    \"Alan\n    \"  != \"Ada\""
+    assert shown(text, 76) == ["✗  test \"a\" failed: m", "  values:", "    \"Alan", "    \"  != \"Ada\""]
+}
+
+test "what a test printed stands behind a bar" {
+    let text = "test \"a\" printed:\n  x = 1\n  \n  values: 2 != 3\n\nThe test passed."
+    assert shown(text, 76) == ["test \"a\" printed:", "▏ x = 1", "▏ ", "▏ values: 2 != 3", "", "The test passed."]
+}
+
+test "the pointer counts characters, with tabs and wide ones as shown" {
+    let out = shown("type_mismatch: m\n --> s.blood:1:4\n  |\n1 | é日\tx", 76)
+    assert out == ["type_mismatch: m", "   ╭─ s.blood:1:4", " 1 │ é日 x", "   │     ^"]
+}
+
+test "a long source line is cut and the pointer follows" {
+    let out = shown("a_b: m\n --> s.blood:1:14\n  |\n1 | abcdefghijklmnop", 16)
+    assert out.contains(" 1 │ abcdefghijk")
+    assert out[out.len() - 2] == "   │ lmnop"
+    assert out[out.len() - 1] == "   │   ^"
+}
+
+test "a pointer past a full row goes to the start of the next one" {
+    let out = shown("a_b: m\n --> s.blood:1:16\n  |\n1 | abcdefghijklmno", 20)
+    assert out == ["a_b: m", "   ╭─ s.blood:1:16", " 1 │ abcdefghijklmno", "   │ ", "   │ ^"]
+}
+
+test "long values are cut and keep every space" {
+    let out = shown("  values: \"a  b\" != \"a b\"", 13)
+    assert out == ["  values: \"a ", " b\" != \"a b\""]
+}
+
+test "without room for the folder the position starts with the cut mark" {
+    let out = shown("x_y: m\n  --> exercises/06_loops/loops2/loops2.blood:30", 30)
+    assert out[1] == "    ╭─ ›loops2.blood:30"
+}
+
+test "a trap's code stands out like a diagnostic's" {
+    let title = "test \"a\" stopped with a runtime trap.\n"
+    let said = "integer_overflow: a result did not fit in its integer type"
+    let rows = blood_output("$title$said\n  in: s.add", 76, mono())
+    assert inked(rows[1], .Strong(.Bad)) == ["integer_overflow"]
+    assert rows[1].text() == said
+    let alone = blood_output("${title}overflow", 76, mono())
+    assert inked(alone[1], .Strong(.Bad)) == ["overflow"]
+    let text = "test \"a\" failed: deadlock\nEvery task is waiting and none can wake another."
+    let deadlock = blood_output(text, 76, mono())
+    assert inked(deadlock[1], .Strong(.Bad)) == []
+}
+
+test "a gap's words are its code" {
+    let rows = blood_output("unsupported closure: why", 76, mono())
+    assert inked(rows[0], .Strong(.Bad)) == ["unsupported closure"]
+}
+
+test "hints and notes hang under their label" {
+    assert shown("  hint: one two three", 14) == ["  hint: one", "        two", "        three"]
+    let rows = blood_output("note: `v` borrows", 76, mono())
+    assert inked(rows[0], .Strong(.Info)) == ["note:"]
+    assert rows[0].text() == "note: `v` borrows"
+    assert inked(rows[0], .Code) == ["v"]
+}
+
+test "other lines are only wrapped, and none is dropped" {
+    let text = "Blood could not run the tests. It said:\n\nsomething odd\n(3 more lines)"
+    assert shown(text, 76) == ["Blood could not run the tests. It said:", "", "something odd", "(3 more lines)"]
+    assert shown("", 76) == []
+}

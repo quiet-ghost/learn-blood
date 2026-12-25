@@ -1,0 +1,275 @@
+// Watch mode: check the current exercise on every save.
+namespace learn.watch
+
+priv const IDLE_WAIT_NS: u64 = 100_000_000
+
+pub struct Config {
+    pub manual: bool,
+    pub editor: Option<str>,
+    pub list_first: bool,
+}
+
+// What is on screen and what has been seen of the current exercise.
+pub struct State {
+    pub index: u64,
+    pub seen: Option<learn.workdir.Snapshot>,
+    pub checked: Option<learn.workdir.Snapshot>,
+    pub result: Option<learn.outcome.Outcome>,
+    pub forced: bool,
+    pub missing: bool,
+    pub missing_since: Option<u64>,
+    pub stale: bool,
+    pub confirming: bool,
+    pub failure: str,
+    pub show_hint: bool,
+    pub notice: str,
+    // Looked up once per result; they belong to `result`, or to `previous` while it is gone.
+    pub why: Option<learn.explain.Explanation>,
+    pub learned: Option<str>,
+    // The last result of this exercise, only for drawing while the next check runs.
+    pub previous: Option<learn.outcome.Outcome>,
+    // The running check is downloading a package.
+    pub fetching: bool,
+}
+
+pub fn State.new(index: u64) -> State {
+    State {
+        index,
+        seen: .None,
+        checked: .None,
+        result: .None,
+        forced: true,
+        missing: false,
+        missing_since: .None,
+        stale: false,
+        confirming: false,
+        failure: "",
+        show_hint: false,
+        notice: "",
+        why: .None,
+        learned: .None,
+        previous: .None,
+        fetching: false,
+    }
+}
+
+// The result no longer counts, but stays on screen until there is a new one.
+priv fn drop_result(mut s: State) {
+    if s.result.is_some() { s.previous = s.result.clone() }
+    s.result = .None
+}
+
+pub fn current_index(c: learn.course.Course, p: learn.progress.Progress) -> u64 {
+    c.index_of(p.current) ?? 0
+}
+
+pub fn run(c: learn.course.Course, style: learn.style.Style, config: Config) -> u8 needs { std.sys.Host } {
+    let p = learn.progress.open(c)
+    let s = State.new(current_index(c, p))
+    let failed: str = ""
+    let opened: u8 = try {
+        let t = learn.term.Term.open()?
+        defer learn.term.close(move t)
+        session(mut t, c, mut p, style, config, mut s)?
+        0
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            failed = "Cannot use the terminal: ${kind.message()}."
+            1
+        },
+        learn.course.Error { text } => {
+            failed = text.clone()
+            1
+        },
+    }
+    // Reported after the screen is back, or the message would vanish with it.
+    if !failed.is_empty() { std.sys.Stdio.eprintln(failed) }
+    opened
+}
+
+priv fn session(
+    mut t: learn.term.Term,
+    c: learn.course.Course,
+    mut p: learn.progress.Progress,
+    style: learn.style.Style,
+    config: Config,
+    mut s: State,
+) needs { std.sys.Host } fails { learn.course.Error } {
+    if config.list_first {
+        if open_list(mut t, c, mut p, style, mut s) { return }
+    }
+    while true {
+        if learn.term.quit_requested(t) { break }
+        for key in learn.term.read_keys(mut t, IDLE_WAIT_NS) {
+            let wanted = want(key, s.confirming)
+            if act(mut t, c, mut p, style, config, mut s, wanted)? { return }
+        }
+        if look(mut t, c, mut p, style, config, mut s)? { return }
+        draw(mut t, c, p, style, config, s)
+    }
+}
+
+// Looks at the files once and checks them when they have settled. True means quit.
+priv fn look(
+    mut t: learn.term.Term,
+    c: learn.course.Course,
+    mut p: learn.progress.Progress,
+    style: learn.style.Style,
+    config: Config,
+    mut s: State,
+) -> bool needs { std.sys.Host } fails { learn.course.Error } {
+    let snap = learn.workdir.snapshot(c, s.index)
+    let complete = snap.is_complete()
+    let now = std.sys.Clock.now()
+    if complete {
+        // Nothing is on screen for a file that came back, so it is checked, even in manual mode.
+        if s.missing { s.forced = true }
+        s.missing = false
+        s.missing_since = .None
+    } else if s.missing_since.is_none() {
+        s.missing_since = .Some(now)
+    }
+    let missing_ns: u64 = if s.missing_since is .Some(since) { now.saturating_sub(since) } else { 0 }
+    let same_as_checked = matches(s.checked, snap)
+    let step = after_look(Look {
+        complete,
+        same_as_before: matches(s.seen, snap),
+        same_as_checked,
+        missing_ns,
+        manual: config.manual,
+        forced: s.forced,
+    })
+    let changed = s.checked.is_some() && !same_as_checked
+    if config.manual {
+        s.stale = changed
+    } else if changed {
+        // The result on screen belongs to older text.
+        s.checked = .None
+        drop_result(mut s)
+    }
+    s.seen = .Some(snap.clone())
+    if step is .Missing {
+        s.missing = true
+        s.result = .None
+        s.previous = .None
+        s.checked = .None
+    } else if step is .Check {
+        return check(mut t, c, mut p, style, config, mut s, move snap)?
+    }
+    false
+}
+
+priv fn matches(earlier: Option<learn.workdir.Snapshot>, now: learn.workdir.Snapshot) -> bool {
+    if earlier is .Some(before) { before == now } else { false }
+}
+
+// Does what a key asked for. True means quit.
+priv fn act(
+    mut t: learn.term.Term,
+    c: learn.course.Course,
+    mut p: learn.progress.Progress,
+    style: learn.style.Style,
+    config: Config,
+    mut s: State,
+    wanted: Want,
+) -> bool needs { std.sys.Host } fails { learn.course.Error } {
+    if wanted is .Nothing { return false }
+    s.notice = ""
+    match wanted {
+        .Nothing => {},
+        .Quit => return true,
+        .Hint | .AskReset | .Cancel => screen_only(mut s, wanted),
+        .Next => next(c, mut p, mut s),
+        .Reset => reset(c, mut p, mut s),
+        .Rerun => {
+            s.forced = true
+            drop_result(mut s)
+            s.checked = .None
+        },
+        .List => return open_list(mut t, c, mut p, style, mut s),
+        .Why => return open_why(mut t, style, mut s),
+        .Lesson => return open_lesson(mut t, c, style, mut s),
+        .Editor => {
+            let path = c.abs(c.open_path(s.index))
+            let done = learn.editor.edit(mut t, config.editor, path)
+            s.notice = done.notice.clone()
+            if done.recheck {
+                s.forced = true
+                s.checked = .None
+                drop_result(mut s)
+            }
+            return done.quit
+        },
+        .CheckAll => return check_all(mut t, c, mut p, style, mut s)?,
+    }
+    false
+}
+
+priv fn record_result(c: learn.course.Course, mut p: learn.progress.Progress, mut s: State) needs { std.sys.Host } {
+    let kind: learn.outcome.Kind = if s.result is .Some(o) { o.kind } else { return }
+    try {
+        record(mut p, c.exercises[s.index].name, kind)?
+    } catch {
+        learn.course.Error { text } => {
+            s.notice = text.clone()
+        },
+    }
+}
+
+pub fn passed(result: Option<learn.outcome.Outcome>) -> bool {
+    if result is .Some(o) { o.kind is .Passed } else { false }
+}
+
+priv fn next(c: learn.course.Course, mut p: learn.progress.Progress, mut s: State) needs { std.sys.Host } {
+    let unchanged = matches(s.checked, learn.workdir.snapshot(c, s.index))
+    // Without a result and with nothing changed, a check is about to start.
+    let checking = s.result.is_none() && s.failure.is_empty() && !s.missing
+    if next_block(checking, unchanged, passed(s.result)) is .Some(why) {
+        s.notice = why.clone()
+        return
+    }
+    let .Some(following) = p.next_pending(c, s.index) else {
+        s.notice = "Every exercise is done."
+        return
+    }
+    switch_to(c, mut p, mut s, following)
+}
+
+priv fn switch_to(c: learn.course.Course, mut p: learn.progress.Progress, mut s: State, index: u64) needs { std.sys.Host } {
+    s = State.new(index)
+    try {
+        p.go_to(c.exercises[index].name)?
+    } catch {
+        learn.course.Error { text } => {
+            s.notice = text.clone()
+        },
+    }
+}
+
+priv fn reset(c: learn.course.Course, mut p: learn.progress.Progress, mut s: State) needs { std.sys.Host } {
+    try {
+        learn.workdir.reset(c, s.index)?
+        p.set_done(c.exercises[s.index].name, false)?
+        s = State.new(s.index)
+        s.notice = "The starter files are back."
+    } catch {
+        learn.course.Error { text } => {
+            s.confirming = false
+            s.notice = text.clone()
+        },
+    }
+}
+
+// True means quit.
+priv fn open_list(
+    mut t: learn.term.Term,
+    c: learn.course.Course,
+    mut p: learn.progress.Progress,
+    style: learn.style.Style,
+    mut s: State,
+) -> bool needs { std.sys.Host } {
+    if learn.list.run(mut t, c, mut p, style) is .Quit { return true }
+    // The list may have moved to another exercise or reset this one.
+    s = State.new(current_index(c, p))
+    false
+}

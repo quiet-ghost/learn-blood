@@ -1,0 +1,1 @@
+Package { name: "maps2", caps: [], toolchain: "0.0.23" }

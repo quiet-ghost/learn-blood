@@ -1,0 +1,68 @@
+// The pieces several screens share that know about the course.
+namespace learn.ui
+
+/// A step of the header's path; `short` stands in when there is no room for `full`.
+pub struct Crumb { pub full: Line, pub short: Line }
+
+/// The topic's pips. `current` is an exercise index of the course.
+pub fn topic_pips(
+    c: learn.course.Course,
+    p: learn.progress.Progress,
+    topic: u64,
+    current: Option<u64>,
+    s: learn.style.Style,
+) -> Line {
+    let first: u64 = c.topics[topic].first
+    let done: Vec<bool> = []
+    let here: Option<u64> = .None
+    for i in first..first + c.topics[topic].count {
+        if current == .Some(i) { here = .Some(done.len()) }
+        done.push(p.is_done(c.exercises[i].name))
+    }
+    pips(done, here, s)
+}
+
+/// Solved and all.
+pub fn topic_done(c: learn.course.Course, p: learn.progress.Progress, topic: u64) -> (u64, u64) {
+    let first: u64 = c.topics[topic].first
+    let count: u64 = c.topics[topic].count
+    let solved: u64 = 0
+    for i in first..first + count {
+        if p.is_done(c.exercises[i].name) { solved += 1 }
+    }
+    (solved, count)
+}
+
+/// Topics with something unsolved.
+pub fn topics_left(c: learn.course.Course, p: learn.progress.Progress) -> u64 {
+    let left: u64 = 0
+    for topic in 0..c.topics.len() {
+        let count = topic_done(c, p, topic)
+        if count.0 < count.1 { left += 1 }
+    }
+    left
+}
+
+/// The question before a reset, with both answers.
+pub fn reset_card(name: str, width: u64, s: learn.style.Style) -> Vec<Line> {
+    let inner = width.saturating_sub(4)
+    let warning = Line.of("Your changes to its files will be lost, and the starter comes back.", .Plain)
+    let rows: Vec<Line> = []
+    for row in wrap_line(warning, inner, 0) { rows.push(row.clone()) }
+    rows.push(Line.new())
+
+    let yes = Line.of(" y ", .Badge(.Bad))
+    yes.push(" reset it", .Plain)
+    let no = Line.of(" n ", .KeyCap)
+    no.push(" keep my work", .Plain)
+    // Side by side, or one under the other rather than broken in two.
+    if yes.width() + 4 + no.width() <= inner {
+        yes.push("    ", .Plain)
+        yes.join(no)
+        rows.push(yes)
+    } else {
+        rows.push(yes)
+        rows.push(no)
+    }
+    card("Reset $name?", rows, Line.new(), .Bad, width, s)
+}

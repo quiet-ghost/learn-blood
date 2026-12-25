@@ -1,0 +1,53 @@
+// generics3: Bounds say what T can do
+//
+// A plain `T` could be any type, so Blood lets you do very little with it: you can't even
+// compare two of them. A bound, written after a colon, limits T to the types that can do
+// what the body needs. The body may then rely on it, and a type without it is refused at the
+// call, not somewhere deep inside:
+//     fn smaller<T: Ord>(a: T, b: T) -> bool { a < b }
+// `Eq` allows `==` and `!=`. `Ord` allows `<`, `<=`, `>` and `>=`. Numbers and text have both.
+//
+// Your task: two helpers for a games night. One finds where the best entry is, the other
+// counts how often a value appears. Both should work for scores and for names. Give each type
+// parameter the bound its body needs.
+
+namespace generics3
+
+/// The position of the largest entry; the first one if several are equal.
+fn highest_at<T: Ord>(entries: Vec<T>) -> Option<u64> {
+    if entries.is_empty() { return .None }
+    let best: u64 = 0
+    for i in 1..entries.len() {
+        if entries[i] > entries[best] { best = i }
+    }
+    .Some(best)
+}
+
+fn count_of<T: Eq>(entries: Vec<T>, wanted: T) -> u64 {
+    let found: u64 = 0
+    for entry in entries {
+        if entry == wanted { found += 1 }
+    }
+    found
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "scores" {
+    let scores: Vec<u64> = [3, 9, 9, 1]
+    assert highest_at(scores) == .Some(1)
+    assert count_of(scores, 9) == 2
+    assert count_of(scores, 4) == 0
+}
+
+test "names" {
+    let names: Vec<str> = ["pia", "ari", "sol", "ari"]
+    assert highest_at(names) == .Some(2)
+    assert count_of(names, "ari") == 2
+}
+
+test "nobody has played" {
+    let nothing: Vec<u64> = []
+    assert highest_at(nothing) == .None
+    assert count_of(nothing, 1) == 0
+}

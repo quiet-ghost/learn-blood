@@ -1,0 +1,191 @@
+// A full screen view of a longer text, scrolled with the keyboard.
+namespace learn.reader
+
+priv const KEY_WAIT_NS: u64 = 100_000_000
+// Longer rows are hard to read.
+priv const TEXT_COLUMNS: u64 = 92
+
+@derive(Copy, Eq, Show)
+pub enum Left { Back, Quit }
+
+@derive(Copy, Eq, Show)
+pub enum Motion { Up, Down, PageUp, PageDown, First, Last }
+
+@derive(Copy, Eq, Show)
+pub enum Command { Nothing, Go(Motion), Back, Quit }
+
+// A piece of a document: Markdown, or an explanation's What, Why and Look for entries.
+pub enum Part { Prose(str), Entries(str) }
+
+// `title` and `about` name the text in the header, such as "Lesson" and its topic.
+pub struct Document { pub title: str, pub about: str, pub parts: Vec<Part> }
+
+// How a window's rows are shared by the header, the blank row above the footer, and the body.
+@derive(Copy)
+pub struct Room { pub head: u64, pub gap: u64, pub body: u64 }
+
+// A short window gives up the blank rows first, then the header, never the footer.
+pub fn room(rows: u64, foot: u64) -> Room {
+    let left = rows.saturating_sub(foot)
+    // The header is its two rows and a blank one.
+    let head: u64 = if left >= 5 { 3 } else if left >= 3 { 2 } else { 0 }
+    let gap: u64 = if left >= 5 { 1 } else { 0 }
+    Room { head, gap, body: std.num.max(left.saturating_sub(head + gap), 1) }
+}
+
+pub fn head_rows(
+    crumb: learn.ui.Crumb,
+    right: learn.ui.Line,
+    done: u64,
+    total: u64,
+    space: Room,
+    f: learn.ui.Frame,
+    style: learn.style.Style,
+) -> Vec<learn.ui.Line> {
+    let out: Vec<learn.ui.Line> = []
+    if space.head == 0 { return out }
+    let crumbs: Vec<learn.ui.Crumb> = [crumb.clone()]
+    for row in learn.ui.header(crumbs, right, done, total, f, style) {
+        if out.len() < space.head { out.push(row.clone()) }
+    }
+    while out.len() < space.head { out.push(learn.ui.Line.new()) }
+    out
+}
+
+// Shows `doc` until q, Esc or `opener`, the key that opened it.
+pub fn run(
+    mut t: learn.term.Term,
+    style: learn.style.Style,
+    doc: Document,
+    opener: u32,
+) -> Left needs { std.sys.Host } {
+    let top: u64 = 0
+    let text: Vec<learn.ui.Line> = []
+    // The width `text` was made for, so it is only made again after a resize.
+    let wrapped: u64 = 0
+    while true {
+        if learn.term.quit_requested(t) { return .Quit }
+        let size = learn.term.size()
+        let f = learn.ui.frame_for(size.cols, size.rows)
+        let columns = text_columns(f)
+        if columns != wrapped {
+            text = rendered(doc.parts, columns, style)
+            wrapped = columns
+        }
+        let height = room(f.rows - f.top, footer(f, style).len()).body
+        // A resize can leave the old position past the end.
+        top = std.num.min(top, text.len().saturating_sub(height))
+        learn.term.draw(mut t, screen(doc, text, top, style, f), size)
+        for key in learn.term.read_keys(mut t, KEY_WAIT_NS) {
+            match command(key, opener) {
+                .Nothing => {},
+                .Back => return .Back,
+                .Quit => return .Quit,
+                .Go(motion) => {
+                    top = scrolled(top, motion, text.len(), height)
+                },
+            }
+        }
+    }
+    .Back
+}
+
+priv fn text_columns(f: learn.ui.Frame) -> u64 {
+    std.num.max(std.num.min(f.width, TEXT_COLUMNS), 1)
+}
+
+// The first line shown after a motion. The last page stays full.
+pub fn scrolled(top: u64, motion: Motion, total: u64, height: u64) -> u64 {
+    let last = total.saturating_sub(height)
+    let next: u64 = match motion {
+        .Up => top.saturating_sub(1),
+        .Down => top + 1,
+        .PageUp => top.saturating_sub(height),
+        .PageDown => top + height,
+        .First => 0,
+        .Last => last,
+    }
+    std.num.min(next, last)
+}
+
+pub fn position(top: u64, height: u64, total: u64) -> learn.ui.Line {
+    let first: u64 = std.num.min(top + 1, total)
+    let last: u64 = std.num.min(top + height, total)
+    let line = learn.ui.Line.of("lines ", .Faint)
+    line.push("$first-$last", .Plain)
+    line.push(" of $total", .Faint)
+    line
+}
+
+priv fn crumb(doc: Document) -> learn.ui.Crumb {
+    let full = learn.ui.Line.of(doc.title, .Bold)
+    full.push("  ", .Plain)
+    full.push(doc.about, .Faint)
+    // When narrow, what the text is about says more than the kind of text it is.
+    let short = learn.ui.Line.of(doc.about, .Bold)
+    learn.ui.Crumb { full, short }
+}
+
+priv fn footer(f: learn.ui.Frame, style: learn.style.Style) -> Vec<learn.ui.Line> {
+    // The arrows are often drawn wider than their cells, so they get a space of their own.
+    let arrows: str = if style.unicode { "↑↓ " } else { "up/down" }
+    let keys: Vec<learn.ui.Hint> = []
+    keys.push(learn.ui.Hint { key: arrows, label: "scroll" })
+    keys.push(learn.ui.Hint { key: "space", label: "page" })
+    keys.push(learn.ui.Hint { key: "g/G", label: "ends" })
+    keys.push(learn.ui.Hint { key: "q", label: "back" })
+    let groups: Vec<Vec<learn.ui.Hint>> = []
+    groups.push(keys)
+    learn.ui.key_hints(groups, f.width, style)
+}
+
+// `text` is `doc` as `rendered` made it. The bar shows how far the reader has got.
+pub fn screen(
+    doc: Document,
+    text: Vec<learn.ui.Line>,
+    top: u64,
+    style: learn.style.Style,
+    f: learn.ui.Frame,
+) -> Vec<str> {
+    let foot = footer(f, style)
+    let space = room(f.rows - f.top, foot.len())
+    let end = std.num.min(top + space.body, text.len())
+    let body: Vec<learn.ui.Line> = []
+    for i in top..end { body.push(text[i].clone()) }
+    let right = position(top, space.body, text.len())
+    let head = head_rows(crumb(doc), right, end, text.len(), space, f, style)
+    learn.ui.page(head, body, foot, f, style)
+}
+
+pub fn command(key: learn.term.Key, opener: u32) -> Command {
+    match key {
+        .CtrlC | .CtrlD | .Closed => .Quit,
+        .Esc => .Back,
+        .Up => .Go(.Up),
+        .Down => .Go(.Down),
+        .PageUp => .Go(.PageUp),
+        .PageDown => .Go(.PageDown),
+        .Home => .Go(.First),
+        .End => .Go(.Last),
+        .Char(c) => letter(c, opener),
+        .Enter | .Left | .Right | .Other => .Nothing,
+    }
+}
+
+priv fn letter(c: u32, opener: u32) -> Command {
+    if c == 'q' || c == opener {
+        .Back
+    } else if c == 'j' {
+        .Go(.Down)
+    } else if c == 'k' {
+        .Go(.Up)
+    } else if c == ' ' {
+        .Go(.PageDown)
+    } else if c == 'g' {
+        .Go(.First)
+    } else if c == 'G' {
+        .Go(.Last)
+    } else {
+        .Nothing
+    }
+}

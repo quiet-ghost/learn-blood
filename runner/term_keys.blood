@@ -1,0 +1,127 @@
+// Turning the bytes a terminal sends into keys.
+namespace learn.term
+
+@derive(Copy, Eq, Show)
+pub enum Key {
+    Char(u32),
+    Enter,
+    Esc,
+    Up,
+    Down,
+    Left,
+    Right,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    CtrlC,
+    CtrlD,
+    Closed,
+    Other,
+}
+
+// `used` can be short of the input when it ends in the middle of a sequence.
+pub struct Decoded { pub keys: Vec<Key>, pub used: u64 }
+
+@derive(Copy)
+priv struct Press { key: Key, len: u64 }
+
+// With `flush`, no more bytes are coming for a sequence that is still incomplete.
+pub fn decode(input: [u8], flush: bool) -> Decoded {
+    let keys: Vec<Key> = []
+    let at: u64 = 0
+    while at < input.len() {
+        let .Some(press) = next_press(input, at) else { break }
+        keys.push(press.key)
+        at += press.len
+    }
+    if flush && at < input.len() {
+        let lone_escape = input.len() - at == 1 && input[at] == 27
+        keys.push(if lone_escape { Key.Esc } else { Key.Other })
+        at = input.len()
+    }
+    Decoded { keys, used: at }
+}
+
+priv fn next_press(input: [u8], at: u64) -> Option<Press> {
+    let b = input[at]
+    if b == 27 { return escape_press(input, at) }
+    if b >= 128 {
+        let len: u64 = if b >= 0xF0 { 4 } else if b >= 0xE0 { 3 } else if b >= 0xC0 { 2 } else { 1 }
+        if at + len > input.len() { return .None }
+        return .Some(Press { key: .Other, len })
+    }
+    let key: Key = if b == '\r' || b == '\n' {
+        .Enter
+    } else if b == 3 {
+        .CtrlC
+    } else if b == 4 {
+        .CtrlD
+    } else if b < 32 || b == 127 {
+        .Other
+    } else {
+        .Char(b.to_u32())
+    }
+    .Some(Press { key, len: 1 })
+}
+
+// A whole escape sequence is one key, so an arrow is never read as letters.
+priv fn escape_press(input: [u8], at: u64) -> Option<Press> {
+    if at + 1 >= input.len() { return .None }
+    let kind = input[at + 1]
+    if kind == 27 { return .Some(Press { key: .Esc, len: 1 }) }
+    if kind != '[' && kind != 'O' { return .Some(Press { key: .Other, len: 2 }) }
+    if at + 2 >= input.len() { return .None }
+    if kind == 'O' { return .Some(Press { key: letter_key(input[at + 2]), len: 3 }) }
+    // The Linux console sends ESC [ [ A for F1.
+    if input[at + 2] == '[' {
+        if at + 3 >= input.len() { return .None }
+        return .Some(Press { key: .Other, len: 4 })
+    }
+    let end = at + 2
+    while end < input.len() && input[end] >= 0x20 && input[end] <= 0x3F { end += 1 }
+    if end >= input.len() { return .None }
+    let last = input[end]
+    if last < 0x40 || last > 0x7E { return .Some(Press { key: .Other, len: end - at }) }
+    let key = if last == '~' { tilde_key(input, at + 2) } else { letter_key(last) }
+    .Some(Press { key, len: end - at + 1 })
+}
+
+priv fn letter_key(b: u8) -> Key {
+    if b == 'A' {
+        .Up
+    } else if b == 'B' {
+        .Down
+    } else if b == 'C' {
+        .Right
+    } else if b == 'D' {
+        .Left
+    } else if b == 'H' {
+        .Home
+    } else if b == 'F' {
+        .End
+    } else {
+        .Other
+    }
+}
+
+// ESC [ 5 ~ and friends: the number says which key.
+priv fn tilde_key(input: [u8], from: u64) -> Key {
+    let number: u64 = 0
+    let at = from
+    while at < input.len() && input[at] >= '0' && input[at] <= '9' && number < 1000 {
+        number = number * 10 + (input[at] - '0').to_u64()
+        at += 1
+    }
+    if number == 1 || number == 7 {
+        .Home
+    } else if number == 4 || number == 8 {
+        .End
+    } else if number == 5 {
+        .PageUp
+    } else if number == 6 {
+        .PageDown
+    } else {
+        .Other
+    }
+}

@@ -1,0 +1,45 @@
+// structs1: Structs
+//
+// A `struct` groups values under one name, so they travel together and each has a label
+// instead of a place in a row of numbers. Each part is a field with a name and a type, and a
+// field may have a default:
+//     struct Book {
+//         pages: u64
+//         loans: u64 = 0
+//     }
+// Build one by naming its fields. Only a field with a default may be left out, so no value is
+// ever half filled in:
+//     let atlas = Book { pages: 200 }
+//     let novel = Book { pages: 320, loans: 4 }
+// Read a field with a dot: `atlas.pages`.
+//
+// Your task: a guest house charges each night's rate, plus 8 for every guest's breakfast each
+// morning. A booking is for one guest unless it says otherwise. Complete `Booking`.
+
+namespace structs1
+
+const BREAKFAST: u64 = 8
+
+struct Booking {
+    nights: u64
+    rate: u64
+    guests: u64 = 1
+}
+
+fn cost(booking: Booking) -> u64 {
+    booking.nights * (booking.rate + booking.guests * BREAKFAST)
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a booking for one guest can leave the number out" {
+    let solo = Booking { nights: 2, rate: 50 }
+    assert solo.guests == 1
+    assert cost(solo) == 116
+}
+
+test "more guests mean more breakfasts" {
+    let family = Booking { nights: 3, rate: 90, guests: 4 }
+    assert cost(family) == 366
+    assert cost(Booking { nights: 0, rate: 90, guests: 2 }) == 0
+}

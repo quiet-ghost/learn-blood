@@ -1,0 +1,54 @@
+// enums1: Enums and `match`
+//
+// An `enum` is a type with a fixed list of values, called variants, so a value can never be a
+// misspelled name or a number that means nothing:
+//     enum Coin { Penny, Dime }
+// Write one as `Coin.Dime`, or just `.Dime` where Blood already expects a `Coin`.
+// `match` picks the arm for the variant it is given, and like `if` it has a value:
+//     match coin {
+//         .Penny => 1,
+//         .Dime => 10,
+//     }
+// Every variant needs an arm, so a new variant shows you each `match` that has to change.
+// `@derive(Copy, Eq, Show)` above the enum lets its values be copied, compared with `==` and
+// written into text with `$`.
+//
+// Your task: a coffee shop now sells a large cup, at 350. Finish the change: it needs a price,
+// and upsizing moves one size up, except that a large cup stays large.
+
+namespace enums1
+
+@derive(Copy, Eq, Show)
+enum Size {
+    Small,
+    Medium,
+    Large,
+}
+
+fn price(size: Size) -> u64 {
+    match size {
+        .Small => 250,
+        .Medium => 300,
+    }
+}
+
+fn upsize(size: Size) -> Size {
+    match size {
+        .Small => .Medium,
+        .Medium => .Medium,
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "every cup has a price" {
+    assert price(.Small) == 250
+    assert price(.Medium) == 300
+    assert price(.Large) == 350
+}
+
+test "upsizing moves one step" {
+    assert upsize(.Small) == .Medium
+    assert upsize(.Medium) == .Large
+    assert upsize(.Large) == .Large
+}

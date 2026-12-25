@@ -1,0 +1,31 @@
+// numbers2: Converting, and two kinds of division
+//
+// To change a number's type, ask the number: `.to_u64()`, `.to_u32()`, `.to_f64()` and so on
+// give it as that type. An `f64` can have a fraction, such as `2.5`.
+//     let half = coins.to_f64() / 2.0
+//
+// Dividing whole numbers gives a whole number: `7 / 2` is 3, and the rest is dropped.
+// Dividing one `f64` by another keeps the fraction: `7.0 / 2.0` is 3.5.
+// The types of the two sides choose between these, so a wrong type gives a wrong answer and
+// no complaint.
+// A failed test writes an `f64` in scientific form: `2.5000000000000000e+00` means 2.5.
+//
+// Your task: a bookshop shows each book's average rating: all the stars it was given, divided
+// by the number of reviews. `average_stars` loses the fraction. Fix it.
+
+namespace numbers2
+
+fn average_stars(stars: u64, reviews: u32) -> f64 {
+    let average = stars / reviews.to_u64()
+    average.to_f64()
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the average keeps its fraction" {
+    assert average_stars(9, 2) == 4.5
+    assert average_stars(7, 2) == 3.5
+    assert average_stars(1, 8) == 0.125
+    assert average_stars(20, 4) == 5.0
+    assert average_stars(0, 3) == 0.0
+}

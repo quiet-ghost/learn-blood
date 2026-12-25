@@ -1,0 +1,92 @@
+// The text as `lesson` prints it where there is no terminal: light Markdown without styling.
+namespace learn.reader
+
+// The parts below each other, a blank row between them.
+pub fn plain_rows(parts: Vec<Part>, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in parts {
+        let rows: Vec<str> = match part {
+            .Prose(text) => plain_markdown(text, width),
+            .Entries(text) => learn.style.wrap_all(text, width),
+        }
+        if rows.is_empty() { continue }
+        if !out.is_empty() { out.push("") }
+        for row in rows { out.push(row.clone()) }
+    }
+    out
+}
+
+// Headings lose their #, fenced code is indented without its fences, the rest is wrapped.
+priv fn plain_markdown(text: str, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let paragraph: Vec<str> = []
+    let fenced = false
+    for line in text.lines() {
+        if line.trim_start_view().starts_with("```") {
+            flush(mut out, mut paragraph, width)
+            fenced = !fenced
+        } else if fenced {
+            let code: str = if line.is_empty() { "" } else { "    $line" }
+            for row in learn.style.cut(code, width) { out.push(row.clone()) }
+        } else if heading(line) is .Some(title) {
+            flush(mut out, mut paragraph, width)
+            for row in learn.style.wrap(title, width) { out.push(row.clone()) }
+        } else if is_prose(line) {
+            paragraph.push(line.clone())
+        } else {
+            flush(mut out, mut paragraph, width)
+            // Four spaces mark code, which is never broken between words.
+            let rows = if line.starts_with("    ") {
+                learn.style.cut(line, width)
+            } else {
+                learn.style.wrap(line, width)
+            }
+            for row in rows { out.push(row.clone()) }
+        }
+    }
+    flush(mut out, mut paragraph, width)
+    out
+}
+
+// Lines that fit stay as written. Wrapping a longer one by itself would leave ragged short rows,
+// so then the whole paragraph is filled again.
+priv fn flush(mut out: Vec<str>, mut paragraph: Vec<str>, width: u64) {
+    if paragraph.is_empty() { return }
+    let fits = true
+    for line in paragraph {
+        if learn.style.text_width(line) > width { fits = false }
+    }
+    if fits {
+        for line in paragraph {
+            for row in learn.style.wrap(line, width) { out.push(row.clone()) }
+        }
+    } else {
+        let whole = std.text.join(paragraph, " ")
+        for row in learn.style.wrap(whole, width) { out.push(row.clone()) }
+    }
+    paragraph.clear()
+}
+
+priv fn heading(line: str) -> Option<str> {
+    let level: u64 = 0
+    while level < line.len() && line.byte(level) == '#' { level += 1 }
+    let rest: view str = line[level..]
+    if level == 0 || !rest.starts_with(" ") { return .None }
+    .Some(rest.trim_view().to_owned())
+}
+
+// Text that may be joined with its neighbours: not blank, indented, a list item, a table or a quote.
+priv fn is_prose(line: str) -> bool {
+    if line.is_empty() { return false }
+    let first = line.byte(0)
+    if first == ' ' || first == '\t' || first == '|' || first == '>' { return false }
+    if line.starts_with("- ") || line.starts_with("* ") || line.starts_with("---") { return false }
+    !is_numbered_item(line)
+}
+
+priv fn is_numbered_item(line: str) -> bool {
+    let at: u64 = 0
+    while at < line.len() && line.byte(at) >= '0' && line.byte(at) <= '9' { at += 1 }
+    let rest: view str = line[at..]
+    at > 0 && rest.starts_with(". ")
+}

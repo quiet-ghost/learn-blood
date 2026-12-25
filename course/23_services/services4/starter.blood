@@ -1,0 +1,41 @@
+// services4: Files without a disk
+//
+// `std.sys.Fs` is the file service. `provide { std.sys.MemFs }` answers it with files held in
+// memory: each such block starts empty, and nothing reaches your disk. So a test can create
+// and overwrite files without putting a real one at risk.
+//     std.sys.Fs.write("/note.txt", std.bytes.of_str("hi"))?    makes or replaces a file
+//     std.sys.Fs.read_text("/note.txt")?                        reads all of it back
+//     std.sys.Fs.exists("/note.txt")?                           is it there?
+// `write` takes bytes, and `std.bytes.of_str` turns text into them. Reading fails with
+// `std.sys.IoError`, or with `std.Malformed` when the file is not text. `??` covers every
+// failure, not just a missing file: `read_text(p) ?? ""` also calls a damaged file empty, and
+// writing that back erases it.
+//
+// Your task: a guest book should keep every name, one to a line. This one forgets them.
+
+namespace services4
+
+fn sign(path: str, guest: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let line = "$guest\n"
+    std.sys.Fs.write(path, std.bytes.of_str(line))?
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "every guest stays in the book" {
+    provide { std.sys.MemFs } {
+        sign("/book.txt", "Ada")?
+        assert std.sys.Fs.read_text("/book.txt")? == "Ada\n"
+        sign("/book.txt", "Grace")?
+        sign("/book.txt", "Alan")?
+        assert std.sys.Fs.read_text("/book.txt")? == "Ada\nGrace\nAlan\n"
+    }
+}
+
+test "each book is its own" {
+    provide { std.sys.MemFs } {
+        sign("/monday.txt", "Ada")?
+        sign("/friday.txt", "Grace")?
+        assert std.sys.Fs.read_text("/friday.txt")? == "Grace\n"
+    }
+}

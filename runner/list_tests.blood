@@ -1,0 +1,64 @@
+namespace learn.list
+
+test "the filter picks exercises by state" {
+    let done: Vec<bool> = [true, false, true]
+    assert matching(done, .All) == [0, 1, 2]
+    assert matching(done, .Pending) == [1]
+    assert matching(done, .Done) == [0, 2]
+    assert Filter.All.following() == Filter.Pending
+    assert Filter.Done.following() == Filter.All
+}
+
+test "each topic with a match gets one heading" {
+    let rows = layout([0, 0, 1, 2], [0, 1, 3])
+    assert rows == [Row.Heading(0), Row.Item(0), Row.Item(1), Row.Gap, Row.Heading(2), Row.Item(2)]
+}
+
+test "moving stops at both ends" {
+    assert move_to(0, 5, .Up, 3) == 0
+    assert move_to(4, 5, .Down, 3) == 4
+    assert move_to(1, 5, .PageDown, 10) == 4
+    assert move_to(4, 5, .PageUp, 3) == 1
+    assert move_to(2, 5, .First, 3) == 0
+    assert move_to(2, 5, .Last, 3) == 4
+    assert move_to(0, 0, .Down, 3) == 0
+}
+
+test "scrolling keeps the selection and its heading in view" {
+    assert scroll(0, 2, false, 5, 20) == 0
+    assert scroll(0, 7, false, 5, 20) == 3
+    assert scroll(6, 6, true, 5, 20) == 5
+    assert scroll(10, 2, false, 5, 8) == 2
+    assert scroll(9, 7, false, 5, 8) == 3
+}
+
+test "the selection survives a filter change" {
+    assert reselect([0, 2, 4], 2) == 1
+    assert reselect([0, 2, 4], 3) == 2
+    assert reselect([0, 2], 9) == 1
+    assert reselect([], 1) == 0
+}
+
+test "a view never starts on the gap above a topic" {
+    let rows = layout([0, 0, 1], [0, 1, 2])
+    assert follow(rows, 2, 0, 3) == 4
+    assert follow(rows, 0, 4, 3) == 0
+    assert follow(rows, 2, 0, 1) == 5
+}
+
+test "the selection is never the first row, which may be drawn as a title" {
+    let rows = layout([0, 0, 0, 1], [0, 1, 2, 3])
+    assert follow(rows, 1, 2, 3) == 1
+    assert follow(rows, 3, 0, 5) == 2
+    assert follow(rows, 3, 0, 4) == 5
+}
+
+test "list keys" {
+    assert command(.Char(106), false) == Command.Go(.Down)
+    assert command(.Up, false) == Command.Go(.Up)
+    assert command(.Enter, false) == Command.Jump
+    assert command(.Esc, false) == Command.Back
+    assert command(.Char(114), false) == Command.AskReset
+    assert command(.Char(121), true) == Command.Reset
+    assert command(.Down, true) == Command.Cancel
+}

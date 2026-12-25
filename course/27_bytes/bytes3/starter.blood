@@ -1,0 +1,50 @@
+// bytes3: Reading numbers from bytes
+//
+// Binary formats pack numbers side by side. Picking them out by position means counting along
+// yourself, and a packet that is cut short then stops the program. A `std.bytes.Reader` keeps
+// the position for you, taking one value after another:
+//     let reader = std.bytes.Reader.new(data)
+//     let kind = reader.u8()?          // one byte
+//     let size = reader.u32_le()?      // the next four bytes, as one number
+// Each read gives an `Option`: `.None` when too few bytes are left.
+// A number of several bytes can be stored in two orders. Big-endian puts the biggest part
+// first, so the bytes 1 then 2 mean 258. Little-endian puts it last, and the same two mean
+// 513. `u16_be` reads the first kind and `u16_le` the second.
+//
+// Your task: a weather station sends its number (two bytes), the temperature in tenths of a
+// degree (two bytes), both big-endian, then its battery level (one byte). Fill in `decode`.
+// A packet that is cut short gives `.None`.
+
+namespace bytes3
+
+@derive(Copy, Eq, Show)
+struct Reading { station: u16, tenths: u16, battery: u8 }
+
+fn decode(packet: [u8]) -> Option<Reading> {
+    ?1: Option<Reading>
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+// The reading that came out, or all zeros when there was none.
+fn read_out(packet: [u8]) -> Reading {
+    decode(packet) ?? Reading { station: 0, tenths: 0, battery: 0 }
+}
+
+// In a byte string, `\x07` is the single byte 7.
+test "a full packet" {
+    let noon = read_out(b"\x01\x02\x03\x04\x05")
+    assert noon.station == 258
+    assert noon.tenths == 772
+    assert noon.battery == 5
+    let morning = read_out(b"\x00\x07\x00\xd7\x64")
+    assert morning.station == 7
+    assert morning.tenths == 215
+    assert morning.battery == 100
+}
+
+test "a packet cut short" {
+    assert decode(b"\x00\x07\x00\xd7") == .None
+    assert decode(b"\x00\x07\x00") == .None
+    assert decode(b"") == .None
+}

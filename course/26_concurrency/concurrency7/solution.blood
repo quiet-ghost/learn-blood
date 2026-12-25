@@ -1,0 +1,49 @@
+// concurrency7: The same work on every item
+//
+// When each item of a list can be worked on by itself, the items can be shared out among the
+// processor's cores, and a big job finishes sooner. `std.tasks.par_map(items, f)` calls `f`
+// on every item, spreading the calls over several tasks, and returns the results in the order
+// of the items:
+//     let lengths = std.tasks.par_map(words) { word => word.len() }
+// The closure may read what is around it, but it must not change it: that is what makes it
+// safe to run many calls at once. These tests provide `std.tasks.PoolTasks`, which runs tasks
+// on real threads.
+//
+// Your task: write `brighten(pixels: [u64], by: u64) -> Vec<u64>` with `par_map`. It adds
+// `by` to the brightness of every pixel, and no pixel goes above 255. It uses the `Tasks`
+// service, so say so in its signature.
+
+namespace concurrency7
+
+fn brighten(pixels: [u64], by: u64) -> Vec<u64> needs { std.tasks.Tasks } {
+    std.tasks.par_map(pixels) { pixel => std.num.min(pixel + by, 255) }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "every pixel gets brighter, in place" {
+    provide { std.tasks.PoolTasks } {
+        let lit = brighten([0, 10, 20], 5)
+        assert lit.len() == 3
+        assert lit[0] == 5
+        assert lit[1] == 15
+        assert lit[2] == 25
+        assert brighten([1, 2, 3], 0) == [1, 2, 3]
+    }
+}
+
+test "brightness stops at 255" {
+    provide { std.tasks.PoolTasks } {
+        let lit = brighten([200, 254, 255], 40)
+        assert lit.len() == 3
+        assert lit[0] == 240
+        assert lit[1] == 255
+        assert lit[2] == 255
+    }
+}
+
+test "an empty picture stays empty" {
+    provide { std.tasks.PoolTasks } {
+        assert brighten([], 9).len() == 0
+    }
+}

@@ -1,0 +1,123 @@
+namespace learn.ui
+
+priv fn vivid() -> learn.style.Style { learn.style.Style { color: true, unicode: true, depth: .Sixteen } }
+
+// Glyphs without colour, so rows can be compared as text.
+priv fn mono() -> learn.style.Style { learn.style.Style { color: false, unicode: true } }
+
+// Neither colour nor glyphs.
+priv fn ascii() -> learn.style.Style { learn.style.Style { color: false } }
+
+priv fn texts(lines: Vec<Line>) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in lines { out.push(line.text()) }
+    out
+}
+
+priv fn inked(line: Line, ink: Ink) -> Vec<str> {
+    let out: Vec<str> = []
+    for span in line.spans {
+        if span.ink == ink { out.push(span.text.clone()) }
+    }
+    out
+}
+
+// Checking this is the point: a line must not borrow from what it was given.
+priv fn made_of_slices() -> Line {
+    let word: str = std.text.repeat("ab", 20)
+    let line = Line.of(word[0..2], .Plain)
+    line.push(word[2..], .Bold)
+    line
+}
+
+test "a line owns its text" {
+    assert made_of_slices().width() == 40
+}
+
+test "neighbouring text of one ink is one span" {
+    let l = Line.of("a", .Bold)
+    l.push("b", .Bold)
+    l.push("", .Plain)
+    l.push("日", .Faint)
+    assert l.spans.len() == 2
+    assert l.text() == "ab日"
+    assert l.width() == 4
+    let joined = Line.of("x", .Faint)
+    joined.join(l)
+    assert joined.text() == "xab日"
+    assert joined.spans.len() == 3
+}
+
+test "tabs and escape codes never reach a row" {
+    assert Line.of("a\tb\x1b[31mc\r", .Plain).text() == "a   bc"
+}
+
+test "rows break between words" {
+    let l = Line.of("the last space that fits", .Plain)
+    assert texts(wrap_line(l, 9, 0)) == ["the last", "space", "that fits"]
+    assert texts(wrap_line(Line.of("one two three", .Plain), 8, 2)) == ["one two", "  three"]
+    assert texts(wrap_line(Line.of("see exercises/loops1", .Plain), 10, 0)) == ["see", "exercises/", "loops1"]
+    assert texts(wrap_line(Line.of("    abcdefgh", .Plain), 6, 0)) == ["    ab", "cdefgh"]
+    assert texts(wrap_line(Line.new(), 6, 0)) == [""]
+    assert texts(wrap_line(Line.of("abc ", .Plain), 3, 0)) == ["abc"]
+}
+
+test "wide characters are counted as two columns when wrapping" {
+    assert texts(wrap_line(Line.of("日本語", .Plain), 4, 0)) == ["日本", "語"]
+    assert texts(wrap_line(Line.of("日本", .Plain), 1, 3)) == ["日", "本"]
+}
+
+test "inks survive a break" {
+    let l = Line.of("ab ", .Plain)
+    l.push("cd", .Bold)
+    let rows = wrap_line(l, 3, 0)
+    assert texts(rows) == ["ab", "cd"]
+    assert inked(rows[1], .Bold) == ["cd"]
+}
+
+test "code is cut at the column" {
+    assert texts(cut_line(Line.of("    let x = 1", .Plain), 6)) == ["    le", "t x = ", "1"]
+    assert texts(cut_line(Line.new(), 6)) == [""]
+}
+
+test "a clipped row ends in the cut mark" {
+    let l = Line.of("abcdef", .Plain)
+    assert clip_line(l, 6, mono()).text() == "abcdef"
+    assert clip_line(l, 4, mono()).text() == "abc›"
+    assert clip_line(l, 4, ascii()).text() == "abc>"
+    assert clip_line(l, 1, ascii()).text() == ">"
+    assert clip_line(l, 0, ascii()).text() == ""
+    assert clip_line(Line.of("日本語", .Plain), 4, mono()).text() == "日›"
+}
+
+test "a faded result is faint all through" {
+    let l = Line.of("a", .Bold)
+    l.push("b", .Strong(.Bad))
+    let out = faded([l])
+    assert inked(out[0], .Faint) == ["ab"]
+}
+
+test "without colour a row is only its text" {
+    let l = Line.of("a", .Badge(.Bad))
+    assert paint(l, mono()) == "a"
+    assert paint(l, ascii()) == "a"
+}
+
+test "each ink has its own codes, ended on the row" {
+    assert paint(Line.of("a", .Plain), vivid()) == "a"
+    assert paint(Line.of("a", .Bold), vivid()) == "\x1b[1ma\x1b[0m"
+    assert paint(Line.of("a", .Badge(.Bad)), vivid()) == "\x1b[1;7;31ma\x1b[0m"
+    assert paint(Line.of("a", .Strong(.Good)), vivid()) == "\x1b[1;32ma\x1b[0m"
+    assert paint(Line.of("a", .Frame(.Wait)), vivid()) == "\x1b[2;33ma\x1b[0m"
+    assert paint(Line.of("a", .Tone(.Info)), vivid()) == "\x1b[34ma\x1b[0m"
+    assert paint(Line.of("a", .KeyCap), vivid()) == "\x1b[1;7ma\x1b[0m"
+}
+
+test "the accent is as close to blood red as the terminal allows" {
+    let l = Line.of("a", .Accent)
+    assert paint(l, vivid()) == "\x1b[31ma\x1b[0m"
+    let indexed = learn.style.Style { color: true, unicode: true, depth: .Indexed }
+    assert paint(l, indexed) == "\x1b[38;5;160ma\x1b[0m"
+    let full = learn.style.Style { color: true, unicode: true, depth: .Full }
+    assert paint(l, full) == "\x1b[38;2;201;42;62ma\x1b[0m"
+}

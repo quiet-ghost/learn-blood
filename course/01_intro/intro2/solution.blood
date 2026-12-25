@@ -1,0 +1,30 @@
+// intro2: Reading a compile error
+//
+// Blood checks code before it runs it, so a mistake like this one is found before it can do
+// any harm. A refusal looks like this:
+//     type_mismatch: expected `bool`, found `u64`
+//       --> exercises/.../shop.blood:9:5
+//        |
+//      9 |     the line itself
+// In order: the error code and what is wrong, then the file, line 9 and column 5, and last
+// that line of the file.
+//
+// Every value has a type. `7` is a number. Anything in double quotes, such as `"seven"`, is
+// text, and its type is `str`. Blood never turns one into the other by itself: that means
+// guessing what you meant, and a wrong guess only shows up later, as a wrong result.
+//
+// Your task: a bakery puts 12 muffins on every tray. Get `muffins` accepted.
+
+namespace intro2
+
+fn muffins(trays: u64) -> u64 {
+    trays * 12
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "muffins from full trays" {
+    assert muffins(1) == 12
+    assert muffins(4) == 48
+    assert muffins(0) == 0
+}

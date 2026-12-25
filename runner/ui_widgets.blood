@@ -1,0 +1,176 @@
+// The pieces every screen is built from: its frame, the bar, the pips, the header and badges.
+namespace learn.ui
+
+priv const MAX_WIDTH: u64 = 108
+
+/// The window, the column the content sits in and the blank rows above it.
+@derive(Copy)
+pub struct Frame { pub cols: u64, pub rows: u64, pub width: u64, pub margin: u64, pub top: u64 }
+
+pub fn frame_for(cols: u64, rows: u64) -> Frame {
+    let least: u64 = if cols < 40 { 0 } else if cols < 64 { 1 } else { 2 }
+    let width = std.num.min<u64>(cols - 2 * least, MAX_WIDTH)
+    let margin = std.num.max<u64>(least, (cols - width) / 2)
+    let top: u64 = if rows >= 28 { 1 } else { 0 }
+    Frame { cols, rows, width, margin, top }
+}
+
+/// Half-cell steps with ╸; never empty once something is done, never full before
+/// everything is.
+pub fn progress_bar(done: u64, total: u64, width: u64, s: learn.style.Style) -> Line {
+    let line = Line.new()
+    if s.unicode {
+        let halves = half_cells(done, total, width)
+        line.push(std.text.repeat("━", halves / 2), .Accent)
+        if halves % 2 == 1 { line.push("╸", .Accent) }
+        line.push(std.text.repeat("─", width - halves / 2 - halves % 2), .Faint)
+    } else if width >= 2 {
+        let inner = width - 2
+        let halves = half_cells(done, total, inner)
+        line.push("[", .Faint)
+        line.push(std.text.repeat("=", halves / 2), .Accent)
+        if halves % 2 == 1 { line.push(">", .Accent) }
+        line.push(std.text.repeat("-", inner - halves / 2 - halves % 2), .Faint)
+        line.push("]", .Faint)
+    }
+    line
+}
+
+// To the nearest half cell, but the two ends are kept for nothing and everything.
+priv fn half_cells(done: u64, total: u64, width: u64) -> u64 {
+    if total == 0 || done == 0 || width == 0 { return 0 }
+    let full = 2 * width
+    if done >= total { return full }
+    std.num.clamp<u64>((done * full + total / 2) / total, 1, full - 1)
+}
+
+/// One mark per exercise. A current exercise that is done shows as solved.
+pub fn pips(done: Vec<bool>, current: Option<u64>, s: learn.style.Style) -> Line {
+    let line = Line.new()
+    for i in 0..done.len() {
+        if i > 0 { line.push(" ", .Plain) }
+        if done[i] {
+            line.push(either(s, "●", "#"), .Accent)
+        } else if current == .Some(i) {
+            line.push(either(s, "◆", ">"), .Bold)
+        } else {
+            line.push(either(s, "○", "."), .Faint)
+        }
+    }
+    line
+}
+
+/// A mark and the gap after it: in some fonts the marks are wider than their cell.
+pub fn mark_lead(mark: str, ink: Ink) -> Line {
+    let line = Line.of(mark, ink)
+    line.push("  ", .Plain)
+    line
+}
+
+/// The title row and the bar; a blank row under them is the caller's to add.
+pub fn header(crumbs: Vec<Crumb>, right: Line, done: u64, total: u64, f: Frame, s: learn.style.Style) -> Vec<Line> {
+    let taken = right.width()
+    let room: u64 = if taken == 0 { f.width } else { f.width.saturating_sub(taken + 2) }
+    // What goes first when it is too narrow: the name, then the crumbs' pips from the front.
+    let left = trail(crumbs, true, 0, s)
+    if left.width() > room { left = trail(crumbs, false, 0, s) }
+    let shortened: u64 = 0
+    while left.width() > room && shortened < crumbs.len() {
+        shortened += 1
+        left = trail(crumbs, false, shortened, s)
+    }
+    let row = clip_line(left, room, s)
+    if taken > 0 {
+        let gap = f.width.saturating_sub(row.width() + taken)
+        row.push(std.text.repeat(" ", gap), .Plain)
+        row.join(clip_line(right, f.width, s))
+    }
+    [row, progress_bar(done, total, f.width, s)]
+}
+
+// `◆  learn-blood / crumb / crumb`, the first `short` crumbs in their short form.
+priv fn trail(crumbs: Vec<Crumb>, named: bool, short: u64, s: learn.style.Style) -> Line {
+    let line = mark_lead(either(s, "◆", "*"), .Accent)
+    if named { line.push("learn-blood", .Bold) }
+    let after_pips = false
+    for i in 0..crumbs.len() {
+        if named || i > 0 { line.push(if after_pips { "  / " } else { " / " }, .Faint) }
+        after_pips = false
+        if i < short {
+            line.join(crumbs[i].short)
+        } else if crumb_pips(crumbs[i]) is .Some(tail) {
+            line.join(crumbs[i].short)
+            line.push("  ", .Plain)
+            line.join(tail)
+            after_pips = true
+        } else {
+            line.join(crumbs[i].full)
+        }
+    }
+    line
+}
+
+// The pips a crumb's long form adds to its short one. They are set apart here, so every
+// header has the same gaps around them.
+priv fn crumb_pips(crumb: Crumb) -> Option<Line> {
+    let full: str = crumb.full.text()
+    if !full.starts_with(crumb.short.text()) { return .None }
+    let tail = tail_after(crumb.full, crumb.short)
+    let said: str = tail.text()
+    if said.is_empty() { return .None }
+    for scalar in said.chars() {
+        let c: u32 = scalar
+        if !is_pip(c) { return .None }
+    }
+    .Some(tail)
+}
+
+// The marks of `pips` and of checking every exercise, and the spaces between them.
+priv fn is_pip(c: u32) -> bool {
+    c == ' ' || c == '●' || c == '◆' || c == '○' || c == '✗' || c == '#' || c == '>' || c == '.' || c == 'x'
+}
+
+/// ` ✗ NOT SOLVED `, the mark following the tone. Without colour it has no padding, and
+/// without the glyphs too the mark is bracketed.
+pub fn badge(word: str, tone: Tone, s: learn.style.Style) -> Line {
+    let mark: str = match tone {
+        .Bad => either(s, "✗", "x"),
+        .Good => either(s, "✓", "ok"),
+        .Wait => either(s, "●", ".."),
+        .Info => "",
+    }
+    // ● is often drawn wider than its cell and would run into the word.
+    let gap: str = if tone is .Wait && s.unicode { "  " } else { " " }
+    let said: str = if mark.is_empty() { word.clone() } else { "$mark$gap$word" }
+    if s.color { return Line.of(" $said ", .Badge(tone)) }
+    if !s.unicode && !mark.is_empty() { return Line.of("[$mark] $word", .Badge(tone)) }
+    Line.of(said, .Badge(tone))
+}
+
+/// The screen: margins, the foot on the last rows, exactly `f.rows` rows and nothing wider
+/// than the window.
+pub fn page(head: Vec<Line>, body: Vec<Line>, foot: Vec<Line>, f: Frame, s: learn.style.Style) -> Vec<str> {
+    let kept: u64 = std.num.min<u64>(foot.len(), f.rows)
+    let room = f.rows - kept
+    let out: Vec<str> = []
+    out.reserve(f.rows)
+    let above: u64 = std.num.min<u64>(f.top, room)
+    for _ in 0..above { out.push("") }
+    for line in head {
+        if out.len() < room { out.push(placed(line, f, s)) }
+    }
+    for line in body {
+        if out.len() < room { out.push(placed(line, f, s)) }
+    }
+    for _ in out.len()..room { out.push("") }
+    for i in foot.len() - kept..foot.len() { out.push(placed(foot[i], f, s)) }
+    out
+}
+
+priv fn placed(line: Line, f: Frame, s: learn.style.Style) -> str {
+    if line.width() == 0 { return "" }
+    let width: u64 = std.num.min<u64>(f.width, f.cols.saturating_sub(f.margin))
+    let painted = paint(clip_line(line, width, s), s)
+    let margin = std.text.repeat(" ", f.margin)
+    "$margin$painted"
+}

@@ -1,0 +1,137 @@
+/// Runtime traps and crashes: what the code means, where it happened and who is to blame.
+namespace learn.outcome
+
+/// `rest` reads `CODE in PACKAGE:NAME at FILE:LINE: message`; the position and the message
+/// may be missing. `lines` is the whole detail, backtrace included.
+priv fn trapped(title: str, rest: str, lines: Vec<str>, context: Context) -> Failure {
+    let code = code_word(rest)
+    let what: str = ""
+    let found: str = ""
+    if location_span(rest) is .Some(span) {
+        let location: str = rest[span.0..span.1].clone()
+        let message: str = if span.1 < rest.len() { rest[span.1 + 2..].clone() } else { "" }
+        let said: str = if message == "" {
+            explained(code)
+        } else {
+            "$code: ${drop_hashes(rewrite_paths(message, context))}"
+        }
+        what = said
+        found = place(location, context)
+    } else {
+        let bare = rest == code || (rest.starts_with("$code in ") && !rest.contains(": "))
+        let said: str = if bare { explained(code) } else { drop_hashes(drop_expr(rest)) }
+        what = said
+    }
+    if found == "" {
+        if learner_frame(lines, context) is .Some(name) { found = "  in: $name" }
+    }
+    let text = "$title stopped with a runtime trap.\n$what"
+    if found != "" { text.push("\n$found") }
+    Failure { kind: .Trap, key: code.clone(), code, text }
+}
+
+/// A signal ended the test. Blood adds an address and a backtrace, which don't help a
+/// learner, so only the cause and the learner's function are kept.
+priv fn crashed(title: str, detail: str, lines: Vec<str>, context: Context) -> Failure {
+    if detail.contains("(possible stack overflow)") {
+        let text = "$title crashed: it probably ran out of stack."
+        if learner_frame(lines, context) is .Some(name) { text.push("\n  in: $name") }
+        return Failure { kind: .Trap, code: "stack_overflow", key: "stack_overflow", text }
+    }
+    let text = "$title crashed${signal_note(detail)}."
+    Failure { kind: .Trap, code: "crash", key: "crash", text }
+}
+
+/// ` (signal N)` from a detail that reads `signal N: ...`, "" from any other.
+priv fn signal_note(detail: str) -> str {
+    if !detail.starts_with("signal ") { return "" }
+    let end = detail.find(":") ?? detail.len()
+    " (${detail[0..end]})"
+}
+
+/// A code that comes without a message, followed by what it means.
+priv fn explained(code: str) -> str {
+    let meaning = trap_meaning(code)
+    if meaning == "" { return code.clone() }
+    "$code: $meaning"
+}
+
+priv fn trap_meaning(code: str) -> str {
+    if code == "integer_overflow" { return "a result did not fit in its integer type" }
+    if code == "bounds_check" { return "an index was past the end" }
+    if code == "division_by_zero" { return "a number was divided by zero" }
+    if code == "utf8_boundary" { return "a slice of a string cut a character in two" }
+    if code == "requires_violation" { return "a call broke the function's `requires` condition" }
+    if code == "ensures_violation" { return "a function's result broke its `ensures` condition" }
+    if code == "heap_budget_exceeded" { return "more heap allocations than `max_heap_allocs` allows" }
+    if code == "buffer_copy_budget_exceeded" { return "more buffer copies than `max_buffer_copies` allows" }
+    if code == "step_budget_exceeded" { return "more steps than `max_steps` allows" }
+    if code == "shift_out_of_bounds" { return "a shift count was as large as the integer's width, or larger" }
+    ""
+}
+
+/// The innermost backtrace frame in the exercise's namespace. A frame reads
+/// `#4 PACKAGE_NAMESPACE.function (0xADDRESS)`.
+priv fn learner_frame(lines: Vec<str>, context: Context) -> Option<str> {
+    let own = "${context.name}."
+    for line in lines {
+        let frame: str = line.trim_view().to_owned()
+        if !frame.starts_with("#") { continue }
+        let .Some(space) = (try frame.find(" ")).ok() else { continue }
+        let end = last_find(frame, " (0x") ?? frame.len()
+        if end <= space { continue }
+        let name: str = frame[space + 1..end].clone()
+        // A std function made for a learner's type names it too.
+        if name.starts_with("std.") || name.starts_with("std_") { continue }
+        let .Some(at) = (try name.find(own)).ok() else { continue }
+        if at == 0 || name.byte(at - 1) == '_' {
+            let short: str = name[at..].clone()
+            return .Some(drop_hashes(short))
+        }
+    }
+    .None
+}
+
+/// From `blood blame: caller PACKAGE:NAME (expr N)`, the line to show under the trap.
+priv fn blame_line(line: str, context: Context) -> Option<str> {
+    if !line.starts_with("blood blame: ") { return .None }
+    let tail: str = line[13..].clone()
+    let said = drop_hashes(drop_expr(tail))
+    let party: str = if said.starts_with("caller ") {
+        "the caller"
+    } else if said.starts_with("callee ") {
+        "the function itself"
+    } else {
+        return .None
+    }
+    let name: str = said[7..].clone()
+    if name == "" || name == "?" || name.contains(" ") { return .None }
+    if (try name.find(":")).ok() is .Some(colon) {
+        let unpackaged: str = name[colon + 1..].clone()
+        name = unpackaged
+    }
+    let own = "${context.name}."
+    if name.starts_with(own) {
+        let short: str = name[own.len()..].clone()
+        name = short
+    }
+    .Some("  blamed: $party, `$name`")
+}
+
+priv fn blame_in(seen: Observation, context: Context) -> Option<str> {
+    for text in [seen.detail.clone(), seen.stderr.clone(), seen.stdout.clone()] {
+        for line in text.split("\n") {
+            let found = blame_line(line, context)
+            if found is .Some(_) { return found }
+        }
+    }
+    .None
+}
+
+priv fn without_blame(text: str, context: Context) -> str {
+    let kept: Vec<str> = []
+    for line in text.split("\n") {
+        if blame_line(line, context) is .None { kept.push(line.clone()) }
+    }
+    std.text.join(kept, "\n")
+}

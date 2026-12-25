@@ -1,0 +1,61 @@
+namespace learn.progress
+
+priv fn tiny() -> learn.course.Course needs { std.sys.Fs } fails { learn.course.Error } {
+    learn.course.write_tiny_course("/p")?
+    learn.course.load("/p")?
+}
+
+test "starts at the first exercise and remembers what was solved" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let p = open(c)
+        assert p.current == "one1"
+        assert p.done_count(c) == 0
+        p.set_done("one1", true)?
+        p.go_to("two1")?
+        let again = open(c)
+        assert again.current == "two1"
+        assert again.is_done("one1")
+        assert again.done_count(c) == 1
+        again.set_done("one1", false)?
+        assert !open(c).is_done("one1")
+    }
+}
+
+test "what another process solved is not lost" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let watching = open(c)
+        let other = open(c)
+        other.set_done("add1", true)?
+        watching.set_done("one1", true)?
+        assert open(c).done_count(c) == 2
+    }
+}
+
+test "a damaged file is kept aside and progress starts fresh" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let path = "/p/.learn-blood/progress.json"
+        learn.course.write_file(path, "{ \"current\": ")?
+        let p = open(c)
+        assert p.current == "one1"
+        assert p.done_count(c) == 0
+        assert learn.course.read_file("$path.bad")? == "{ \"current\": "
+    }
+}
+
+test "the next pending exercise wraps round and ends when all are done" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let p = open(c)
+        assert p.next_pending(c, 0) == .Some(1)
+        assert p.next_pending(c, 3) == .Some(0)
+        p.set_done("add1", true)?
+        p.set_done("two1", true)?
+        p.set_done("many1", true)?
+        assert p.next_pending(c, 0) == .Some(0)
+        p.set_done("one1", true)?
+        assert p.next_pending(c, 2) == .None
+    }
+}

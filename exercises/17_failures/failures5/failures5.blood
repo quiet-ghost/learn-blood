@@ -1,0 +1,64 @@
+// failures5: Errors that carry data
+//
+// An error can say more than what went wrong: a variant can carry values, such as how late.
+// Give them when you `fail`, and take them out in the `catch` arm:
+//     fail PartyError.Late { minutes: 5 }
+//     PartyError.Late { minutes } => "$minutes minutes late",
+//
+// Callers should see your errors, not those of the tools you use inside, which you may want
+// to swap later. So a `catch` arm may `fail` with a different one. A standard error is named
+// by its path, and `{ .. }` skips what it carries:
+//     let seat = try { guests.index_of(name)? } catch {
+//         std.NotFound { .. } => fail PartyError.NotInvited,
+//     }
+//
+// Your task: `quantity` reads how many tickets were typed. It may only fail with `OrderError`:
+// `NotANumber` for text that `parse_u64` refuses, `TooMany` above 20.
+
+namespace failures5
+
+@derive(Copy, Show)
+enum OrderError {
+    NotANumber,
+    TooMany { asked: u64, limit: u64 },
+}
+
+fn quantity(text: str) -> u64 fails { OrderError } {
+    std.num.parse_u64(text)?
+}
+
+fn reply(text: str) -> str {
+    try {
+        let count = quantity(text)?
+        "Ordered $count"
+    } catch {
+        OrderError.NotANumber => "Please type a number",
+        OrderError.TooMany { asked, limit } => "$asked is more than $limit",
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a sensible order" {
+    assert reply("3") == "Ordered 3"
+    assert reply("20") == "Ordered 20"
+}
+
+test "problems come out as order errors" {
+    assert reply("21") == "21 is more than 20"
+    assert reply("500") == "500 is more than 20"
+    assert reply("two") == "Please type a number"
+    assert reply("") == "Please type a number"
+    assert reply("99999999999999999999") == "Please type a number"
+}
+
+test "quantity fails with order errors and no others" {
+    let kind = try {
+        let _ = quantity("two")?
+        "none"
+    } catch {
+        OrderError.NotANumber => "not a number",
+        OrderError.TooMany { .. } => "too many",
+    }
+    assert kind == "not a number"
+}

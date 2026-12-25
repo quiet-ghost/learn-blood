@@ -1,0 +1,150 @@
+// A Markdown table in the reader: columns padded to their widest cell, or stacked where that
+// can't fit.
+namespace learn.reader
+
+priv const BETWEEN: u64 = 2
+// Narrower than this, a wrapped last column reads worse than stacked cells.
+priv const STACK_BELOW: u64 = 50
+priv const LEAST_LAST: u64 = 12
+
+// `source` is a run of lines that start with a pipe. Without a rule under the first one it is no
+// table, and the lines stay as written.
+priv fn table_rows(source: Vec<str>, width: u64, style: learn.style.Style) -> Vec<learn.ui.Line> {
+    let ruled = source.len() > 1 && is_rule(cells_in(source[1]))
+    if !ruled {
+        let kept: Vec<learn.ui.Line> = []
+        for line in source {
+            for row in learn.ui.cut_line(learn.ui.Line.of(line, .Plain), width) { kept.push(row.clone()) }
+        }
+        return kept
+    }
+    let count: u64 = cells_in(source[1]).len()
+    let rows: Vec<Vec<learn.ui.Line>> = []
+    for i in 0..source.len() {
+        if i == 1 { continue }
+        let base: learn.ui.Ink = if i == 0 { .Bold } else { .Plain }
+        let cells: Vec<learn.ui.Line> = []
+        for cell in cells_in(source[i]) { cells.push(learn.ui.prose(cell, base, style)) }
+        count = std.num.max(count, cells.len())
+        rows.push(cells)
+    }
+    let widths: Vec<u64> = []
+    for _ in 0..count { widths.push(0) }
+    for r in 0..rows.len() {
+        while rows[r].len() < count { rows[r].push(learn.ui.Line.new()) }
+        for c in 0..count { widths[c] = std.num.max(widths[c], rows[r][c].width()) }
+    }
+    let before: u64 = 0
+    for c in 0..count - 1 { before += widths[c] + BETWEEN }
+    let wanted: u64 = widths[count - 1]
+    let left = width.saturating_sub(before)
+    if before + wanted <= width || (width >= STACK_BELOW && left >= LEAST_LAST) {
+        aligned(rows, widths, std.num.min(wanted, left), style)
+    } else {
+        stacked(rows, width, style)
+    }
+}
+
+// The last column is `span` wide and wraps inside it.
+priv fn aligned(
+    rows: Vec<Vec<learn.ui.Line>>,
+    widths: Vec<u64>,
+    span: u64,
+    style: learn.style.Style,
+) -> Vec<learn.ui.Line> {
+    let out: Vec<learn.ui.Line> = []
+    let last: u64 = widths.len() - 1
+    let before: u64 = 0
+    for c in 0..last { before += widths[c] + BETWEEN }
+    for r in 0..rows.len() {
+        let row = learn.ui.Line.new()
+        for c in 0..last {
+            row.join(rows[r][c])
+            row.push(std.text.repeat(" ", widths[c] - rows[r][c].width() + BETWEEN), .Plain)
+        }
+        let first = true
+        for part in learn.ui.wrap_line(rows[r][last], span, 0) {
+            if !first { row = learn.ui.Line.of(std.text.repeat(" ", before), .Plain) }
+            row.join(part)
+            out.push(row.clone())
+            first = false
+        }
+        if r == 0 { out.push(rule_line(before + span, style)) }
+    }
+    out
+}
+
+// Each row's first cell in bold, the others below it.
+priv fn stacked(rows: Vec<Vec<learn.ui.Line>>, width: u64, style: learn.style.Style) -> Vec<learn.ui.Line> {
+    let out: Vec<learn.ui.Line> = []
+    let inside = std.num.max(width.saturating_sub(2), 1)
+    for r in 0..rows.len() {
+        let title = learn.ui.Line.new()
+        for span in rows[r][0].spans {
+            let ink: learn.ui.Ink = if span.ink == .Plain { .Bold } else { span.ink }
+            title.push(span.text, ink)
+        }
+        for part in learn.ui.wrap_line(title, width, 0) { out.push(part.clone()) }
+        for c in 1..rows[r].len() {
+            if rows[r][c].width() == 0 { continue }
+            for part in learn.ui.wrap_line(rows[r][c], inside, 0) {
+                let row = learn.ui.Line.of("  ", .Plain)
+                row.join(part)
+                out.push(row)
+            }
+        }
+        if r == 0 { out.push(rule_line(width, style)) }
+    }
+    out
+}
+
+priv fn rule_line(width: u64, style: learn.style.Style) -> learn.ui.Line {
+    let glyph: str = if style.unicode { "─" } else { "-" }
+    learn.ui.Line.of(std.text.repeat(glyph, width), .Faint)
+}
+
+// The cells of one line, without the pipes around them. `\|` is a pipe inside a cell.
+priv fn cells_in(line: str) -> Vec<str> {
+    let row: str = line.trim_view().to_owned()
+    let cells: Vec<str> = []
+    let cell: str = ""
+    let from: u64 = 1
+    let at: u64 = 1
+    while at < row.len() {
+        let b = row.byte(at)
+        if b == '\\' && at + 1 < row.len() && row.byte(at + 1) == '|' {
+            cell.push(row[from..at])
+            from = at + 1
+            at += 2
+        } else if b == '|' {
+            cell.push(row[from..at])
+            cells.push(cell.trim_view().to_owned())
+            cell = ""
+            at += 1
+            from = at
+        } else {
+            at += 1
+        }
+    }
+    // A line need not end in a pipe.
+    if from < row.len() { cell.push(row[from..]) }
+    if !cell.trim_view().is_empty() { cells.push(cell.trim_view().to_owned()) }
+    cells
+}
+
+// The `|---|:--:|` line under a table's header.
+priv fn is_rule(cells: Vec<str>) -> bool {
+    for cell in cells {
+        let dashes = false
+        for i in 0..cell.len() {
+            let b = cell.byte(i)
+            if b == '-' {
+                dashes = true
+            } else if b != ':' {
+                return false
+            }
+        }
+        if !dashes { return false }
+    }
+    !cells.is_empty()
+}

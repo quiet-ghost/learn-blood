@@ -1,0 +1,11 @@
+{
+  "title": "Quiz: lists to failures",
+  "guide": "effects",
+  "exercises": [
+    {
+      "name": "quiz3",
+      "concept": "lists, maps and failures together",
+      "fails": "compile:unhandled_failure"
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+// ffi2: Passing a struct to C
+//
+// Many C functions take a pointer to a struct. C finds each field by counting bytes from the
+// start, so both sides must agree on where every field sits. Blood may arrange the fields of a
+// struct as it likes, so one that goes to C needs `@repr(C)` above it: the fields are then
+// laid out in the order written, with C's spacing.
+//     @repr(C)
+//     struct Point { x: i32, y: i32 }
+//
+// In the `extern service`, the way you take the struct says what C may do with it. `p: Point`
+// hands over a pointer that C only reads. `mut p: Point` hands over one that C may write
+// through. As with any `mut` parameter, the call then says `mut` as well.
+//
+// Your task: a calendar asks which day of the week a date is. C's `timegm`, declared there as
+// `time_t timegm(struct tm *date)`, works it out and writes it into the struct it is given.
+// Its result, a `time_t`, is an `i64` here. Write the `extern service CTime` that `weekday`
+// uses, and make `Tm` fit to go to C.
+
+namespace ffi2
+
+/// C's `struct tm`, a date and time. Fields that are left out are 0.
+@repr(C)
+@derive(Copy)
+struct Tm {
+    sec: i32 = 0
+    min: i32 = 0
+    hour: i32 = 0
+    mday: i32 = 0
+    mon: i32 = 0 // 0 is January
+    year: i32 = 0 // years since 1900
+    wday: i32 = 0 // 0 is Sunday
+    yday: i32 = 0
+    isdst: i32 = 0
+    gmtoff: i64 = 0
+    zone: u64 = 0 // a C pointer, not used here
+}
+
+extern service CTime {
+    fn timegm(mut date: Tm) -> i64 = "timegm"
+}
+
+/// 0 for Sunday up to 6 for Saturday. `month` runs from 1 to 12.
+fn weekday(year: i32, month: i32, day: i32) -> i32 needs { CTime } {
+    let date = Tm { year: year - 1900, mon: month - 1, mday: day }
+    let _ = CTime.timegm(mut date)
+    date.wday
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "C counts the seconds and writes back the day" {
+    provide { CTime } {
+        // 1 January 2000, a Saturday.
+        let date = Tm { year: 100, mday: 1 }
+        // C writes into `date`, hence `mut`: the declaration of `timegm` has to agree.
+        assert CTime.timegm(mut date) == 946684800
+        assert date.wday == 6
+    }
+}
+
+test "days of the week" {
+    provide { CTime } {
+        assert weekday(1970, 1, 1) == 4
+        assert weekday(2000, 2, 29) == 2
+        assert weekday(2026, 12, 25) == 5
+        // C carries days past the end of a month into the next one.
+        assert weekday(2026, 1, 32) == weekday(2026, 2, 1)
+    }
+}

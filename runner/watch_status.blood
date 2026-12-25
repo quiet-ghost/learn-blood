@@ -1,0 +1,74 @@
+// The one line that says where an exercise stands.
+namespace learn.watch
+
+pub struct Status {
+    pub word: str,
+    pub tone: learn.ui.Tone,
+    pub sentence: str,
+}
+
+priv fn stands(word: str, tone: learn.ui.Tone, sentence: str) -> Status {
+    Status { word: word.clone(), tone, sentence: sentence.clone() }
+}
+
+pub fn status_of(s: State) -> Status {
+    if s.missing {
+        stands("FILE MISSING", .Bad, "Press x to put the starter back.")
+    } else if !s.failure.is_empty() {
+        stands("CHECK STOPPED", .Bad, "The check could not run. Press r to try again.")
+    } else if s.result is .Some(o) {
+        if s.stale {
+            stands("CHANGED", .Wait, "Press r to check it.")
+        } else {
+            outcome_status(o)
+        }
+    } else {
+        let doing: str = if s.fetching {
+            "Downloading a package this exercise needs."
+        } else {
+            "Checking your last save."
+        }
+        stands("CHECKING", .Wait, doing)
+    }
+}
+
+// Like `verdict`, without the words the badge already says.
+pub fn outcome_status(o: learn.outcome.Outcome) -> Status {
+    if o.kind is .Passed {
+        let all: str = if o.passed == 1 { "The test passes." } else { "All ${o.passed} tests pass." }
+        return stands("SOLVED", .Good, all)
+    }
+    if o.kind is .ToolFailed { return stands("CHECK STOPPED", .Bad, "The check could not run.") }
+    if o.kind is .NotFetched {
+        return stands("CHECK STOPPED", .Bad, "A package it needs could not be downloaded.")
+    }
+    let sentence: str = match o.kind {
+        .Compile => "Blood does not accept this code yet.",
+        .Test => "${o.passed} of ${o.total} tests pass.",
+        .Trap => "The program stopped with a trap.",
+        .Timeout => "The tests took too long.",
+        .TestsChanged => "The tests were changed.",
+        .MutantSurvived => "Your tests miss a bug.",
+        .RuleBroken => "The tests pass, but a rule of the task is broken.",
+        .CodeChanged => "The code above the tests was changed.",
+        .Passed | .ToolFailed | .NotFetched => "",
+    }
+    stands("NOT SOLVED", .Bad, sentence)
+}
+
+// The words for commands whose output isn't a terminal.
+pub fn verdict(kind: learn.outcome.Kind, code: str, passed: u64, total: u64) -> str {
+    let detail: str = if code.is_empty() { "" } else { " ($code)" }
+    match kind {
+        .Passed => "Passed! Tests: $passed of $total.",
+        .Compile => "Not solved yet: Blood does not accept this code$detail.",
+        .Test => "Not solved yet: $passed of $total tests pass.",
+        .Trap => "Not solved yet: the program stopped with a trap$detail.",
+        .Timeout => "Not solved yet: the tests took too long.",
+        .TestsChanged => "Not done: the tests were changed.",
+        .MutantSurvived => "Not done: your tests miss a bug.",
+        .RuleBroken => "Not done: the tests pass, but a rule of the task is broken.",
+        .CodeChanged => "Not done: the code above the tests was changed.",
+        .ToolFailed | .NotFetched => "The check could not run.",
+    }
+}

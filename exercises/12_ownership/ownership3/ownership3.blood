@@ -1,0 +1,43 @@
+// ownership3: `move`
+//
+// A `move` parameter takes ownership: the value now belongs to the function, which may keep
+// it. Write `move` on the parameter, and at the call to make the handover visible.
+//     fn shelve(move title: str) -> Shelf { Shelf { top: title } }
+//     let shelf = shelve(move book)
+// From then on the old name holds nothing, and using it is refused with `use_after_move`. This
+// is what keeps one owner per value. Nothing is copied, so moving is cheap.
+//
+// Your task: a post room seals a reminder in an envelope and notes how long the letter is.
+// Get `post` working without making a copy of the letter.
+
+namespace ownership3
+
+struct Envelope {
+    contents: str,
+    stamps: u64,
+}
+
+fn seal(move letter: str) -> Envelope {
+    Envelope { contents: letter, stamps: 1 }
+}
+
+fn post(name: str) -> str {
+    let letter = "Dear $name, your book is due."
+    let envelope = seal(move letter)
+    let size = letter.len()
+    "bytes: $size, stamps: ${envelope.stamps}"
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the envelope holds what was sealed" {
+    let envelope = seal("See you Friday.")
+    assert envelope.contents == "See you Friday."
+    assert envelope.stamps == 1
+}
+
+test "the note gives the length of the letter" {
+    assert post("Ada") == "bytes: 27, stamps: 1"
+    assert post("Grace") == "bytes: 29, stamps: 1"
+    assert post("") == "bytes: 24, stamps: 1"
+}

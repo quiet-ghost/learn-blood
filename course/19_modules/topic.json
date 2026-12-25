@@ -1,0 +1,12 @@
+{
+  "title": "Modules",
+  "guide": "packages",
+  "exercises": [
+    { "name": "modules1", "concept": "namespaces and dot paths", "fails": "compile:unbound_name" },
+    { "name": "modules2", "concept": "pub and priv", "fails": "compile:privacy_violation",
+      "rules": [ { "must": "priv stamps: u64", "say": "Leave `stamps` private: the point is to make a card without reaching into it." } ] },
+    { "name": "modules3", "concept": "private fields keep a rule true", "fails": "compile:sealed_field_write",
+      "rules": [ { "must": "priv level: u64", "say": "Leave `level` private: the point is to change it through a method of `Barrel`." } ] },
+    { "name": "modules4", "concept": "two packages in a workspace", "fails": "compile:dot_call", "open": "app/modules4.blood" }
+  ]
+}

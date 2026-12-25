@@ -1,0 +1,196 @@
+// Colour for one line of Blood. The text is never changed, and what is unsure stays plain.
+namespace learn.ui
+
+// Where a token ends and what it is.
+@derive(Copy)
+priv struct Token { end: u64, ink: Ink }
+
+pub fn highlight(code: str) -> Line {
+    let line = Line.new()
+    let at: u64 = 0
+    while at < code.len() {
+        let token = token_at(code, at)
+        line.push(code[at..token.end], token.ink)
+        at = token.end
+    }
+    line
+}
+
+priv fn token_at(code: str, at: u64) -> Token {
+    let b = code.byte(at)
+    if b == '/' && std.text.matches_at(code, at, "//") { return Token { end: code.len(), ink: .Faint } }
+    if b == '"' { return quoted_token(code, string_end(code, at + 1)) }
+    if b == 'b' && std.text.matches_at(code, at, "b\"") { return quoted_token(code, string_end(code, at + 2)) }
+    if b == 'r' && raw_hashes(code, at + 1) is .Some(hashes) {
+        return quoted_token(code, raw_end(code, at + 2 + hashes, hashes))
+    }
+    // A raw identifier such as `r#region`.
+    if b == 'r' && std.text.matches_at(code, at, "r#") {
+        return Token { end: word_end(code, at + 2), ink: .Plain }
+    }
+    if b == '\'' {
+        return match char_end(code, at) {
+            .Some(end) => Token { end, ink: .Text },
+            .None => Token { end: at + 1, ink: .Plain },
+        }
+    }
+    if b == '@' { return attribute_token(code, at) }
+    if is_number_byte(b) {
+        // `?1` and `$2` are holes, not numbers.
+        let hole = at > 0 && (code.byte(at - 1) == '?' || code.byte(at - 1) == '$')
+        let ink: Ink = if hole { .Plain } else { .Number }
+        return Token { end: number_end(code, at), ink }
+    }
+    if starts_word(b) {
+        let end = word_end(code, at)
+        let word: str = code[at..end].clone()
+        return Token { end, ink: word_ink(word, code, end) }
+    }
+    Token { end: at + 1, ink: .Plain }
+}
+
+// An unterminated string is not sure to be one.
+priv fn quoted_token(code: str, end: Option<u64>) -> Token {
+    match end {
+        .Some(found) => Token { end: found, ink: .Text },
+        .None => Token { end: code.len(), ink: .Plain },
+    }
+}
+
+// Just after the quote that closes the string whose text starts at `from`.
+priv fn string_end(code: str, from: u64) -> Option<u64> {
+    let at = from
+    while at < code.len() {
+        let b = code.byte(at)
+        if b == '\\' || std.text.matches_at(code, at, "$$$$") {
+            at += 2
+        } else if b == '"' {
+            return .Some(at + 1)
+        } else if std.text.matches_at(code, at, "$${") {
+            // A string inside the braces has quotes of its own.
+            let .Some(end) = hole_end(code, at + 2) else { return .None }
+            at = end
+        } else {
+            at += 1
+        }
+    }
+    .None
+}
+
+priv fn hole_end(code: str, from: u64) -> Option<u64> {
+    let depth: u64 = 1
+    let at = from
+    while at < code.len() {
+        let b = code.byte(at)
+        if b == '"' {
+            let .Some(end) = string_end(code, at + 1) else { return .None }
+            at = end
+            continue
+        }
+        if b == '{' {
+            depth += 1
+        } else if b == '}' {
+            depth -= 1
+            if depth == 0 { return .Some(at + 1) }
+        }
+        at += 1
+    }
+    .None
+}
+
+// The number of `#` of a raw string whose hashes or quote start at `from`.
+priv fn raw_hashes(code: str, from: u64) -> Option<u64> {
+    let at = from
+    while at < code.len() && code.byte(at) == '#' { at += 1 }
+    if at < code.len() && code.byte(at) == '"' { .Some(at - from) } else { .None }
+}
+
+priv fn raw_end(code: str, from: u64, hashes: u64) -> Option<u64> {
+    let close: str = "\""
+    for _ in 0..hashes { close.push("#") }
+    let .Some(at) = (try code.find_from(close, from)).ok() else { return .None }
+    .Some(at + close.len())
+}
+
+priv fn char_end(code: str, at: u64) -> Option<u64> {
+    let i = at + 1
+    if i >= code.len() || code.byte(i) == '\'' { return .None }
+    let b = code.byte(i)
+    i += if b == '\\' { 2 } else if b >= 0xF0 { 4 } else if b >= 0xE0 { 3 } else if b >= 0xC0 { 2 } else { 1 }
+    if i < code.len() && code.byte(i) == '\'' { .Some(i + 1) } else { .None }
+}
+
+priv fn attribute_token(code: str, at: u64) -> Token {
+    let end = at + 1
+    while end < code.len() && (in_word(code.byte(end)) || code.byte(end) == '.') { end += 1 }
+    let ink: Ink = if end > at + 1 { .Keyword } else { .Plain }
+    Token { end, ink }
+}
+
+priv fn is_number_byte(b: u8) -> bool { b >= '0' && b <= '9' }
+
+// Bytes of characters outside ASCII count as letters, so a slice never cuts one.
+priv fn starts_word(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b >= 128
+}
+
+priv fn in_word(b: u8) -> bool { starts_word(b) || is_number_byte(b) }
+
+priv fn word_end(code: str, from: u64) -> u64 {
+    let end = from
+    while end < code.len() && in_word(code.byte(end)) { end += 1 }
+    end
+}
+
+// Covers `5u64` and `1.5`, but stops before the range in `1..=n`.
+priv fn number_end(code: str, from: u64) -> u64 {
+    let end = from
+    while end < code.len() {
+        if in_word(code.byte(end)) {
+            end += 1
+        } else if code.byte(end) == '.' && end + 1 < code.len() && is_number_byte(code.byte(end + 1)) {
+            end += 2
+        } else {
+            break
+        }
+    }
+    end
+}
+
+priv fn word_ink(word: str, code: str, end: u64) -> Ink {
+    if is_keyword(word) { return .Keyword }
+    // `test` is only a keyword in front of a title.
+    if word == "test" && std.text.matches_at(code, end, " \"") { return .Keyword }
+    if is_type_name(word) { return .Type }
+    .Plain
+}
+
+priv fn is_keyword(word: str) -> bool {
+    for keyword in [
+        "namespace", "pub", "priv", "fn", "struct", "enum", "trait", "impl", "type", "const", "linear",
+        "extern", "service", "layer", "bundle", "let", "mut", "move", "view", "if", "else", "match",
+        "is", "for", "in", "while", "loop", "break", "continue", "return", "fail", "fails", "needs",
+        "try", "catch", "provide", "defer", "errdefer", "where", "requires", "ensures", "assert", "dyn",
+        "true", "false",
+    ] {
+        if word == keyword { return true }
+    }
+    false
+}
+
+// Built-in types and UpperCamel names. An ALL_CAPS constant is neither.
+priv fn is_type_name(word: str) -> bool {
+    for builtin in [
+        "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f16", "f32", "f64", "bool", "str", "buf",
+        "simd",
+    ] {
+        if word == builtin { return true }
+    }
+    let first = word.byte(0)
+    if first < 'A' || first > 'Z' { return false }
+    if word.len() == 1 { return true }
+    for i in 1..word.len() {
+        if word.byte(i) >= 'a' && word.byte(i) <= 'z' { return true }
+    }
+    false
+}

@@ -1,0 +1,31 @@
+{
+  "title": "Strings",
+  "guide": "language",
+  "exercises": [
+    {
+      "name": "strings1",
+      "concept": "values inside text",
+      "fails": "compile:unbound_name"
+    },
+    {
+      "name": "strings2",
+      "concept": "push instead of +",
+      "fails": "compile:invalid_operator"
+    },
+    {
+      "name": "strings3",
+      "concept": "trim, split, replace, contains",
+      "fails": "compile:typed_hole"
+    },
+    {
+      "name": "strings4",
+      "concept": "bytes and characters",
+      "fails": "test"
+    },
+    {
+      "name": "strings5",
+      "concept": "slicing text",
+      "fails": "trap:utf8_boundary"
+    }
+  ]
+}

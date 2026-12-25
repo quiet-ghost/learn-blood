@@ -1,0 +1,32 @@
+// strings4: Bytes and characters
+//
+// Text is stored as UTF-8. Plain letters and digits take one byte each, but `é` takes two and
+// `€` takes three. `len()` counts bytes, not characters, so a width or a limit taken from it
+// goes wrong as soon as a name has an accent:
+//     "cafe".len()    is 4
+//     "café".len()    is 5
+// `chars()` walks the characters themselves, one for each turn of a `for`:
+//     for c in "café".chars() { ... }
+// That block runs four times, with `c` as the character's Unicode number. Write `for _ in ...`
+// when you only need the turns.
+//
+// Your task: a departure board is 12 characters wide. `padding(city)` is the number of blanks
+// needed after a city's name to fill its row. Get it right for every name.
+
+namespace strings4
+
+const BOARD_WIDTH: u64 = 12
+
+fn padding(city: str) -> u64 {
+    BOARD_WIDTH - city.len()
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "every row is filled to the edge" {
+    assert padding("Oslo") == 8
+    assert padding("Zürich") == 6
+    assert padding("Łódź") == 8
+    assert padding("Malmö C") == 5
+    assert padding("") == 12
+}

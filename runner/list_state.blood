@@ -1,0 +1,140 @@
+// Filtering, moving and scrolling in the exercise list.
+namespace learn.list
+
+@derive(Copy, Eq, Show)
+pub enum Filter { All, Pending, Done }
+
+@derive(Copy, Eq, Show)
+pub enum Row { Heading(u64), Item(u64), Gap }
+
+@derive(Copy, Eq, Show)
+pub enum Motion { Up, Down, PageUp, PageDown, First, Last }
+
+@derive(Copy, Eq, Show)
+pub enum Command { Nothing, Go(Motion), Jump, AskReset, Reset, Cancel, Cycle, Back, Quit }
+
+pub fn Filter.following(f: Filter) -> Filter {
+    match f {
+        .All => .Pending,
+        .Pending => .Done,
+        .Done => .All,
+    }
+}
+
+pub fn Filter.admits(f: Filter, done: bool) -> bool {
+    match f {
+        .All => true,
+        .Pending => !done,
+        .Done => done,
+    }
+}
+
+pub fn Filter.label(f: Filter) -> str {
+    match f {
+        .All => "all",
+        .Pending => "pending",
+        .Done => "done",
+    }
+}
+
+// The exercises the filter lets through, in course order.
+pub fn matching(done: Vec<bool>, filter: Filter) -> Vec<u64> {
+    let shown: Vec<u64> = []
+    for i in 0..done.len() {
+        if filter.admits(done[i]) { shown.push(i) }
+    }
+    shown
+}
+
+// `topic_of` has one entry per exercise. Item rows hold a position in `shown`. A gap sets each
+// topic but the first apart.
+pub fn layout(topic_of: Vec<u64>, shown: Vec<u64>) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let topic: Option<u64> = .None
+    for at in 0..shown.len() {
+        let here = topic_of[shown[at]]
+        let same = if topic is .Some(t) { t == here } else { false }
+        if !same {
+            if !rows.is_empty() { rows.push(Row.Gap) }
+            rows.push(Row.Heading(here))
+            topic = .Some(here)
+        }
+        rows.push(Row.Item(at))
+    }
+    rows
+}
+
+pub fn move_to(at: u64, count: u64, motion: Motion, page: u64) -> u64 {
+    if count == 0 { return 0 }
+    let last = count - 1
+    match motion {
+        .Up => at.saturating_sub(1),
+        .Down => std.num.min(at + 1, last),
+        .PageUp => at.saturating_sub(page),
+        .PageDown => std.num.min(at + page, last),
+        .First => 0,
+        .Last => last,
+    }
+}
+
+// The first visible row, moved as little as keeps the selected one on screen.
+pub fn scroll(top: u64, selected: u64, keep_above: bool, height: u64, total: u64) -> u64 {
+    if height == 0 { return selected }
+    let first: u64 = if keep_above && selected > 0 && height > 1 { selected - 1 } else { selected }
+    let at = top
+    if first < at { at = first }
+    if selected >= at + height { at = selected + 1 - height }
+    std.num.min(at, total.saturating_sub(height))
+}
+
+// Where `wanted` is after the filter changed, or the nearest exercise after it.
+pub fn reselect(shown: Vec<u64>, wanted: u64) -> u64 {
+    for at in 0..shown.len() {
+        if shown[at] >= wanted { return at }
+    }
+    shown.len().saturating_sub(1)
+}
+
+pub fn command(key: learn.term.Key, confirming: bool) -> Command {
+    match key {
+        .CtrlC | .CtrlD | .Closed => .Quit,
+        .Char(c) => if confirming {
+            if c == 'y' || c == 'Y' { .Reset } else { .Cancel }
+        } else {
+            letter(c)
+        },
+        .Up => unless_confirming(confirming, .Go(.Up)),
+        .Down => unless_confirming(confirming, .Go(.Down)),
+        .PageUp => unless_confirming(confirming, .Go(.PageUp)),
+        .PageDown => unless_confirming(confirming, .Go(.PageDown)),
+        .Home => unless_confirming(confirming, .Go(.First)),
+        .End => unless_confirming(confirming, .Go(.Last)),
+        .Enter => unless_confirming(confirming, .Jump),
+        .Esc => unless_confirming(confirming, .Back),
+        .Left | .Right | .Other => unless_confirming(confirming, .Nothing),
+    }
+}
+
+priv fn unless_confirming(confirming: bool, otherwise: Command) -> Command {
+    if confirming { .Cancel } else { otherwise }
+}
+
+priv fn letter(c: u32) -> Command {
+    if c == 'j' {
+        .Go(.Down)
+    } else if c == 'k' {
+        .Go(.Up)
+    } else if c == 'g' {
+        .Go(.First)
+    } else if c == 'G' {
+        .Go(.Last)
+    } else if c == 'f' {
+        .Cycle
+    } else if c == 'r' || c == 'x' {
+        .AskReset
+    } else if c == 'q' {
+        .Back
+    } else {
+        .Nothing
+    }
+}

@@ -1,0 +1,79 @@
+// w and t: what a failure means and the topic's lesson.
+namespace learn.watch
+
+// Failures without a code of their own are named after what happened.
+pub fn plain_name(name: str) -> str {
+    if name == "assert_failed" {
+        "a failed assert"
+    } else if name == "uncaught_failure" {
+        "an uncaught failure"
+    } else if name == "property_failed" {
+        "a failed property"
+    } else if name == "deadlock" {
+        "a deadlock"
+    } else if name == "timeout" {
+        "a test that does not finish"
+    } else {
+        name.clone()
+    }
+}
+
+pub fn meaning_heading(e: learn.explain.Explanation) -> str {
+    "What this means: ${plain_name(e.name)}"
+}
+
+// One line for where there is no room for the explanation, or no longer one to open.
+pub fn meaning_pointer(e: learn.explain.Explanation) -> str {
+    if e.known {
+        "Press w to see what ${plain_name(e.name)} means."
+    } else {
+        "No explanation of ${plain_name(e.name)} yet. Try: blood guide ${e.guide}"
+    }
+}
+
+pub fn why_document(e: learn.explain.Explanation) -> learn.reader.Document {
+    let parts: Vec<learn.reader.Part> = [
+        learn.reader.Part.Entries(e.short.clone()),
+        learn.reader.Part.Prose(e.more.clone()),
+        learn.reader.Part.Prose("Read more: blood guide ${e.guide}"),
+    ]
+    learn.reader.Document { title: "What this means", about: plain_name(e.name), parts }
+}
+
+// True means quit.
+priv fn open_why(mut t: learn.term.Term, style: learn.style.Style, mut s: State) -> bool needs { std.sys.Host } {
+    if s.result is .None {
+        s.notice = "Nothing to explain: there is no result."
+        return false
+    }
+    let why = s.why.clone()
+    if passed(s.result) || why.is_none() {
+        s.notice = "There is nothing more to explain here."
+    } else if why is .Some(e) {
+        if e.known { return learn.reader.run(mut t, style, why_document(e), 'w') is .Quit }
+        s.notice = meaning_pointer(e)
+    }
+    false
+}
+
+// True means quit.
+priv fn open_lesson(
+    mut t: learn.term.Term,
+    c: learn.course.Course,
+    style: learn.style.Style,
+    mut s: State,
+) -> bool needs { std.sys.Host } {
+    let lesson: str = ""
+    try {
+        lesson = c.lesson(s.index)?
+    } catch {
+        learn.course.Error { text } => {
+            s.notice = text.clone()
+            return false
+        },
+    }
+    let parts: Vec<learn.reader.Part> = [learn.reader.Part.Prose(lesson)]
+    let about: str = c.topics[c.exercises[s.index].topic].title.clone()
+    let doc = learn.reader.Document { title: "Lesson", about, parts }
+    learn.reader.run(mut t, style, doc, 't') is .Quit
+}

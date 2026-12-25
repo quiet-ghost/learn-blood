@@ -1,0 +1,37 @@
+// strings2: Building text piece by piece
+//
+// There is no `+` for text. To put a few values together, write one string with `$` in it. To
+// build text step by step, such as in a loop, start with a `str` and add to its end with
+// `push`:
+//     let cheer = "hip"
+//     cheer.push(" hip")
+//     cheer.push(" hooray")
+// `cheer` is now "hip hip hooray". `push` grows that one string, so a loop doesn't make a new
+// copy of all the text at every turn, and there is nothing to assign. `push` takes text: to
+// add a number, write it as `"$n"`.
+//
+// Your task: a download shows a bar with a `#` for every finished part and a `.` for every
+// part still to come, inside square brackets: `[##...]`. Get `progress` to draw it.
+
+namespace strings2
+
+fn progress(done: u64, total: u64) -> str {
+    let bar = "["
+    for part in 0..total {
+        if part < done {
+            bar = bar + "#"
+        } else {
+            bar = bar + "."
+        }
+    }
+    bar + "]"
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the bar fills from the left" {
+    assert progress(2, 5) == "[##...]"
+    assert progress(0, 3) == "[...]"
+    assert progress(4, 4) == "[####]"
+    assert progress(0, 0) == "[]"
+}

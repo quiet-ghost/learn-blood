@@ -1,0 +1,244 @@
+// The c key: check every exercise, with progress, until q.
+namespace learn.watch
+
+priv const ALL_WAIT_NS: u64 = 30_000_000
+
+@derive(Copy)
+priv enum AllStep { Done, Stop, Quit }
+
+// What one exercise adds to a run over all of them. Skip: it could not be checked, so its
+// progress stays as it was.
+@derive(Copy, Eq, Show)
+pub enum Mark { Pass, Fail, Skip }
+
+pub fn mark_of(kind: learn.outcome.Kind) -> Mark {
+    if kind is .Passed {
+        .Pass
+    } else if kind is .NotFetched {
+        .Skip
+    } else {
+        .Fail
+    }
+}
+
+priv fn marked(results: Vec<Mark>, mark: Mark) -> u64 {
+    let n: u64 = 0
+    for found in results {
+        if found == mark { n += 1 }
+    }
+    n
+}
+
+// The notice a run ends with. `skipped` names what could not be checked.
+priv fn run_summary(results: Vec<Mark>, total: u64, stopped: bool, skipped: Vec<str>) -> str {
+    let good = marked(results, .Pass)
+    let summary: str = if stopped {
+        "Stopped after ${results.len()} of $total: $good pass."
+    } else {
+        "Checked all: $good of $total pass."
+    }
+    if !skipped.is_empty() {
+        let names: str = std.text.join(skipped, ", ")
+        summary.push(" Not checked, a package is missing: $names.")
+    }
+    summary
+}
+
+// Leaves the screen on a sensible exercise. True means quit.
+priv fn check_all(
+    mut t: learn.term.Term,
+    c: learn.course.Course,
+    mut p: learn.progress.Progress,
+    style: learn.style.Style,
+    mut s: State,
+) -> bool needs { std.sys.Host } fails { learn.course.Error } {
+    let total = c.exercises.len()
+    let results: Vec<Mark> = []
+    let skipped: Vec<str> = []
+    let stopped = for i in 0..total {
+        draw_all(mut t, c, style, results, i)
+        let snap = learn.workdir.snapshot(c, i)
+        let result: Option<learn.outcome.Outcome> = .None
+        if snap.is_complete() {
+            let step = check_one(mut t, c, style, results, i, snap, mut result)?
+            if step is .Quit { return true }
+            if step is .Stop { break true }
+        }
+        if result is .Some(o) && o.kind is .ToolFailed {
+            s = State.new(s.index)
+            s.failure = o.text.clone()
+            s.forced = false
+            s.checked = .Some(learn.workdir.snapshot(c, s.index))
+            // It stops everything, so it isn't about the exercise on screen.
+            s.notice = "Checking stopped at ${c.exercises[i].name}."
+            return false
+        }
+        // A missing file means there is no result, which counts as not solved.
+        let mark: Mark = if result is .Some(o) { mark_of(o.kind) } else { .Fail }
+        if mark is .Skip {
+            skipped.push(c.exercises[i].name.clone())
+        } else {
+            p.set_done(c.exercises[i].name, mark is .Pass)?
+        }
+        results.push(mark)
+    } else {
+        false
+    }
+    let summary = run_summary(results, total, stopped, skipped)
+    let current: str = c.exercises[s.index].name.clone()
+    s = State.new(s.index)
+    if !stopped && p.is_done(current) {
+        if p.next_pending(c, s.index) is .Some(j) { switch_to(c, mut p, mut s, j) }
+    }
+    s.notice = summary
+    false
+}
+
+priv fn check_one(
+    mut t: learn.term.Term,
+    c: learn.course.Course,
+    style: learn.style.Style,
+    results: Vec<Mark>,
+    i: u64,
+    snap: learn.workdir.Snapshot,
+    mut result: Option<learn.outcome.Outcome>,
+) -> AllStep needs { std.sys.Host } fails { learn.course.Error } {
+    let job = learn.check.start(c, i, snap)?
+    let step: AllStep = loop {
+        if learn.term.quit_requested(t) { break .Quit }
+        let asked = stop_key(mut t)
+        if asked is .Some(early) { break early }
+        if learn.check.Job.poll(mut job, ALL_WAIT_NS) { break .Done }
+        // A check can take long, and the window may be resized meanwhile.
+        draw_all(mut t, c, style, results, i)
+    }
+    if step is .Done {
+        result = .Some(learn.check.Job.finish(move job))
+    } else {
+        learn.check.Job.cancel(move job)
+    }
+    step
+}
+
+priv fn stop_key(mut t: learn.term.Term) -> Option<AllStep> needs { std.sys.Host } {
+    let step: Option<AllStep> = .None
+    for key in learn.term.read_keys(mut t, ALL_WAIT_NS) {
+        match key {
+            .CtrlC | .CtrlD | .Closed => {
+                step = .Some(.Quit)
+            },
+            .Char(c) => if c == 'q' && step.is_none() { step = .Some(.Stop) },
+            _ => {},
+        }
+    }
+    step
+}
+
+// One pip per exercise of the topic: solved, not solved or not checked.
+priv fn marks(c: learn.course.Course, topic: u64, results: Vec<Mark>, s: learn.style.Style) -> learn.ui.Line {
+    let line = learn.ui.Line.new()
+    let first = c.topics[topic].first
+    for i in first..first + c.topics[topic].count {
+        if i > first { line.push(" ", .Plain) }
+        if i >= results.len() || results[i] == Mark.Skip {
+            line.push(glyph(s, "○", "."), .Faint)
+        } else if results[i] == Mark.Pass {
+            line.push(glyph(s, "●", "#"), .Accent)
+        } else {
+            line.push(glyph(s, "✗", "x"), .Tone(.Bad))
+        }
+    }
+    line
+}
+
+priv fn count_row(mark: str, tone: learn.ui.Tone, text: str) -> learn.ui.Line {
+    let line = learn.ui.mark_lead(mark, .Tone(tone))
+    line.push(text, .Plain)
+    line
+}
+
+// The screen while exercise `i` is checked; `results` holds the ones before it.
+pub fn all_screen(
+    c: learn.course.Course,
+    results: Vec<Mark>,
+    i: u64,
+    style: learn.style.Style,
+    cols: u64,
+    rows: u64,
+) -> Vec<str> {
+    let f = learn.ui.frame_for(cols, rows)
+    let total = c.exercises.len()
+    let checked = results.len()
+    let title = learn.ui.Line.of("Checking every exercise", .Bold)
+    let crumbs: Vec<learn.ui.Crumb> = []
+    crumbs.push(learn.ui.Crumb { full: title.clone(), short: title })
+    let right = learn.ui.Line.of("$checked", .Plain)
+    right.push(" of $total", .Faint)
+    let head = learn.ui.header(crumbs, right, checked, total, f, style)
+
+    let topic = c.exercises[i].topic
+    let here = learn.ui.Line.of(c.topics[topic].title, .Bold)
+    here.push("  ", .Plain)
+    here.join(marks(c, topic, results, style))
+    let current = learn.ui.wrap_line(here, f.width, 2)
+    for row in wrapped(c.exercises[i].name, .Plain, f.width) { current.push(row.clone()) }
+
+    let counts: Vec<learn.ui.Line> = []
+    let good = marked(results, .Pass)
+    let bad = marked(results, .Fail)
+    let skipped = marked(results, .Skip)
+    counts.push(count_row(glyph(style, "✓", "ok"), .Good, "$good solved"))
+    counts.push(count_row(glyph(style, "✗", "x"), .Bad, "$bad not solved"))
+    if skipped > 0 {
+        counts.push(count_row(glyph(style, "○", "."), .Wait, "$skipped not checked"))
+    }
+
+    let keys: Vec<learn.ui.Hint> = [key_hint("q", "stop")]
+    let groups: Vec<Vec<learn.ui.Hint>> = [keys]
+    let foot = learn.ui.key_hints(groups, f.width, style)
+
+    // A short window loses the blank rows, then the bar, then the header.
+    let space = rows.saturating_sub(f.top)
+    let gaps = true
+    let taken = current.len() + counts.len() + foot.len()
+    if head.len() + taken + 3 > space { gaps = false }
+    if head.len() + taken > space && !head.is_empty() { head.truncate(1) }
+    if head.len() + taken > space { head.clear() }
+
+    let body: Vec<learn.ui.Line> = []
+    if gaps { body.push(learn.ui.Line.new()) }
+    append(mut body, current)
+    if gaps { body.push(learn.ui.Line.new()) }
+    append(mut body, counts)
+
+    // The topics that are through, newest first, as far as there is room.
+    let used = head.len() + body.len() + foot.len() + (if gaps { 2 } else { 0 })
+    let room = space.saturating_sub(used)
+    let through: Vec<learn.ui.Line> = []
+    let widest: u64 = 0
+    for t in 0..c.topics.len() { widest = std.num.max(widest, learn.style.text_width(c.topics[t].title)) }
+    for back in 0..c.topics.len() {
+        let t = c.topics.len() - 1 - back
+        if through.len() >= room || c.topics[t].first + c.topics[t].count > checked { continue }
+        let line = learn.ui.Line.of(learn.style.pad(c.topics[t].title, widest), .Faint)
+        line.push("  ", .Plain)
+        line.join(marks(c, t, results, style))
+        through.push(learn.ui.clip_line(line, f.width, style))
+    }
+    if !through.is_empty() {
+        if gaps { body.push(learn.ui.Line.new()) }
+        append(mut body, through)
+    }
+    learn.ui.page(head, body, foot, f, style)
+}
+
+priv fn draw_all(
+    mut t: learn.term.Term,
+    c: learn.course.Course,
+    style: learn.style.Style,
+    results: Vec<Mark>,
+    i: u64,
+) needs { std.sys.Host } {
+    let size = learn.term.size()
+    learn.term.draw(mut t, all_screen(c, results, i, style, size.cols, size.rows), size)
+}

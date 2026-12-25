@@ -1,0 +1,43 @@
+namespace learn.ui
+
+test "highlighting never changes the text" {
+    for code in [
+        "", "    let total: u64 = 0 // sum", r#"say("${f("a")} ${b}")"#, "a = \"open", "'é' '\\'' '",
+        "r#\"raw\"# r#region b\"x\"", "@std.Json(rename: \"n\")", "日本 = ?1: u64 $$h0",
+    ] {
+        assert highlight(code).text() == code
+    }
+}
+
+test "keywords, types, numbers and comments are told apart" {
+    let l = highlight("let total: u64 = 0 // sum")
+    assert inked(l, .Keyword) == ["let"]
+    assert inked(l, .Type) == ["u64"]
+    assert inked(l, .Number) == ["0"]
+    assert inked(l, .Faint) == ["// sum"]
+}
+
+test "a string with names and braces is one string" {
+    let l = highlight(r#"say("${f("a // b")} $name $$x") // c"#)
+    assert inked(l, .Text) == [r#""${f("a // b")} $name $$x""#]
+    assert inked(l, .Faint) == ["// c"]
+}
+
+test "holes and ranges are not read as numbers" {
+    assert inked(highlight("?1 + 5u64 + 1.5 + 1..=n"), .Number) == ["5u64", "1.5", "1"]
+}
+
+test "UpperCamel names are types and constants are not" {
+    assert inked(highlight("Vec<Shape> MAX_LEN T"), .Type) == ["Vec", "Shape", "T"]
+}
+
+test "attributes, characters and test titles" {
+    assert inked(highlight("@derive(Eq)"), .Keyword) == ["@derive"]
+    assert inked(highlight("c == 'a' && d == '\\n'"), .Text) == ["'a'", "'\\n'"]
+    assert inked(highlight("test \"x\" {"), .Keyword) == ["test"]
+    assert inked(highlight("let test = 1"), .Keyword) == ["let"]
+}
+
+test "an unterminated string stays plain" {
+    assert inked(highlight("a = \"oops"), .Text) == []
+}

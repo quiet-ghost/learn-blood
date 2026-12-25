@@ -1,0 +1,285 @@
+/// The checks that need no Blood run: the parts of the course and the exercise folders.
+namespace learn.verify
+
+priv const MAX_LEARNED_LINES: u64 = 8
+
+priv fn course_problems(c: learn.course.Course, mut found: Vec<str>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    duplicate_names(c, mut found)
+    unlisted_folders(c, mut found)?
+    explanation_problems(c, mut found)?
+}
+
+/// The names that `course/explanations/` has a file for.
+priv fn explanation_names(c: learn.course.Course) -> Vec<str>
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    let names: Vec<str> = []
+    for file in learn.course.files_under(c.abs("course/explanations"))? {
+        if file.ends_with(".md") {
+            let name: str = file[0..file.len() - 3].clone()
+            names.push(name)
+        }
+    }
+    names
+}
+
+priv fn duplicate_names(c: learn.course.Course, mut found: Vec<str>) {
+    for i in 0..c.exercises.len() {
+        for j in 0..i {
+            if c.exercises[i].name == c.exercises[j].name {
+                found.push("${c.slug(i)}: the name is already used by ${c.slug(j)}")
+                break
+            }
+        }
+    }
+}
+
+priv fn unlisted_folders(c: learn.course.Course, mut found: Vec<str>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    let base = c.abs("course")
+    for dir in learn.course.folders_in(base)? {
+        if dir == "explanations" { continue }
+        let .Some(t) = topic_index(c, dir) else {
+            found.push("course/$dir: has no topic.json")
+            continue
+        }
+        for folder in learn.course.folders_in("$base/$dir")? {
+            if !listed(c, t, folder) {
+                found.push("course/$dir/$folder: not listed in topic.json")
+            }
+        }
+    }
+}
+
+priv fn listed(c: learn.course.Course, t: u64, name: str) -> bool {
+    let first = c.topics[t].first
+    for i in first..first + c.topics[t].count {
+        if c.exercises[i].name == name { return true }
+    }
+    false
+}
+
+/// Reports what is wrong with one exercise. False when too much is missing to run it.
+priv fn exercise_problems(c: learn.course.Course, i: u64, mut found: Vec<str>) -> bool
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    let label = c.slug(i)
+    let source = c.abs(c.source_dir(i))
+    let multi = c.exercises[i].multi_file
+    let runnable = true
+    for part in ["starter", "solution"] {
+        let name = if multi { "$part/" } else { "$part.blood" }
+        if !learn.course.path_exists("$source/$name")? {
+            found.push("$label: $name is missing")
+            runnable = false
+        }
+    }
+    hint_problems(source, label, mut found)?
+    learned_problems(source, label, mut found)?
+    code_problems(c, i, mut found)?
+    template_problems(source, label, mut found)?
+    generated_problems(c, i, mut found)?
+    if !runnable { return false }
+    let starter = learn.workdir.pristine(c, i)?
+    let solution = learn.workdir.files_from(c, i, "solution")?
+    header_problems(c, i, starter, mut found)
+    test_problems(c, i, starter, solution, mut found)
+    mutant_problems(c, i, starter, solution, mut found)
+    rule_problems(c, i, starter, solution, mut found)
+    true
+}
+
+priv fn learned_problems(source: str, label: str, mut found: Vec<str>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    let path = "$source/learned.md"
+    if !learn.course.path_exists(path)? {
+        found.push("$label: learned.md is missing")
+        return
+    }
+    let text = learn.course.read_file(path)?
+    let said = text.trim()
+    if said == "" {
+        found.push("$label: learned.md is empty")
+    } else if said.lines().len() > MAX_LEARNED_LINES {
+        found.push("$label: learned.md is over $MAX_LEARNED_LINES lines")
+    }
+}
+
+/// A starter that must fail with a code needs that code explained.
+priv fn code_problems(c: learn.course.Course, i: u64, mut found: Vec<str>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    let code: str = match c.exercises[i].expected {
+        .Compile { code } => code.clone(),
+        .Trap { code } => code.clone(),
+        .Test => return,
+    }
+    if !explanation_names(c)?.contains(code) {
+        found.push("${c.slug(i)}: course/explanations/$code.md is missing, and this is how the starter must fail")
+    }
+}
+
+priv fn rule_problems(c: learn.course.Course, i: u64, starter: Vec<learn.workdir.File>, solution: Vec<learn.workdir.File>, mut found: Vec<str>) {
+    let label = c.slug(i)
+    let rules = c.exercises[i].rules.clone()
+    if learn.check.broken_rule(starter, rules) is .Some(why) {
+        found.push("$label: the starter breaks a rule: $why")
+    }
+    if learn.check.broken_rule(solution, rules) is .Some(why) {
+        found.push("$label: the solution breaks a rule: $why")
+    }
+}
+
+priv fn hint_problems(source: str, label: str, mut found: Vec<str>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    let path = "$source/hint.md"
+    if !learn.course.path_exists(path)? {
+        found.push("$label: hint.md is missing")
+        return
+    }
+    let hint = learn.course.read_file(path)?
+    if hint.trim() == "" { found.push("$label: hint.md is empty") }
+}
+
+priv fn template_problems(source: str, label: str, mut found: Vec<str>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    for name in ["package.blood", "starter/package.blood", "solution/package.blood"] {
+        let path = "$source/$name"
+        if !learn.course.path_exists(path)? { continue }
+        let manifest = learn.course.read_file(path)?
+        if learn.course.pin_of(manifest) != .Some("{{toolchain}}") {
+            found.push("$label: $name must say toolchain: \"{{toolchain}}\"")
+        }
+    }
+}
+
+priv fn generated_problems(c: learn.course.Course, i: u64, mut found: Vec<str>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    if c.exercises[i].multi_file { return }
+    let path = "${c.abs(c.work_dir(i))}/package.blood"
+    if !learn.course.path_exists(path)? { return }
+    let manifest = learn.course.read_file(path)?
+    if (learn.course.pin_of(manifest) ?? "") != c.toolchain {
+        found.push("${c.work_dir(i)}/package.blood: pins the wrong Blood version; run ./learn-blood sync")
+    }
+}
+
+priv fn header_problems(c: learn.course.Course, i: u64, starter: Vec<learn.workdir.File>, mut found: Vec<str>) {
+    let label = c.slug(i)
+    let open = c.exercises[i].open
+    let wanted = "// ${c.exercises[i].name}: "
+    if !learn.workdir.has_file(starter, open) {
+        found.push("$label: the starter has no file $open")
+        return
+    }
+    for file in starter {
+        if file.name == open && !file.text.starts_with(wanted) {
+            found.push("$label: line 1 of $open must start with `$wanted`")
+        }
+    }
+}
+
+priv fn test_problems(c: learn.course.Course, i: u64, starter: Vec<learn.workdir.File>, solution: Vec<learn.workdir.File>, mut found: Vec<str>) {
+    let label = c.slug(i)
+    let learner_tests = c.exercises[i].learner_tests
+    let marked = false
+    for file in starter {
+        if !file.learner || !file.name.ends_with(".blood") { continue }
+        let wanted = learn.check.below_marker(file.text)
+        if wanted is .None { continue }
+        marked = true
+        if learner_tests { continue }
+        let other = text_of(solution, file.name)
+        if learn.check.below_marker(other) != wanted {
+            found.push("$label: the tests in ${file.name} differ between starter and solution")
+        }
+    }
+    if learner_tests && marked {
+        found.push("$label: the learner writes the tests, so there must be no `// --- Tests:` marker")
+    }
+    if !learner_tests && !marked {
+        found.push("$label: the starter has no `// --- Tests:` marker")
+    }
+}
+
+priv fn mutant_problems(c: learn.course.Course, i: u64, starter: Vec<learn.workdir.File>, solution: Vec<learn.workdir.File>, mut found: Vec<str>) {
+    let label = c.slug(i)
+    if c.exercises[i].learner_tests && c.exercises[i].mutants.is_empty() {
+        found.push("$label: has \"tests\": \"learner\" but no mutants")
+    }
+    for mutant in c.exercises[i].mutants {
+        let in_starter = count_matches(starter, mutant.find)
+        if in_starter != 1 {
+            found.push("$label: mutant \"${mutant.say}\": `find` is in the starter $in_starter times, not once")
+        }
+        let in_solution = count_matches(solution, mutant.find)
+        if in_solution != 1 {
+            found.push("$label: mutant \"${mutant.say}\": `find` is in the solution $in_solution times, not once")
+        }
+    }
+}
+
+priv fn count_matches(files: Vec<learn.workdir.File>, find: str) -> u64 {
+    let n: u64 = 0
+    for file in files {
+        if file.learner && file.name.ends_with(".blood") {
+            n += learn.check.code_matches(file.text, find).len()
+        }
+    }
+    n
+}
+
+priv fn text_of(files: Vec<learn.workdir.File>, name: str) -> str {
+    for file in files {
+        if file.name == name { return file.text.clone() }
+    }
+    ""
+}
+
+/// Everything under `exercises/` must be as the course ships it.
+priv fn clean_problems(c: learn.course.Course, chosen: Vec<u64>, everything: bool, mut found: Vec<str>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    for i in chosen {
+        let wanted: Vec<learn.workdir.File> = try {
+            learn.workdir.pristine(c, i)?
+        } catch {
+            learn.course.Error { text } => {
+                found.push(text.clone())
+                continue
+            }
+        }
+        let shown = c.work_dir(i)
+        let dir = c.abs(shown)
+        for file in wanted {
+            let path = "$dir/${file.name}"
+            if !learn.course.path_exists(path)? {
+                found.push("$shown/${file.name}: is missing; run ./learn-blood sync")
+            } else if learn.course.read_file(path)? != file.text {
+                found.push("$shown/${file.name}: differs from the starter")
+            }
+        }
+        for name in learn.course.files_under(dir)? {
+            if name != "package.lock" && !learn.workdir.has_file(wanted, name) {
+                found.push("$shown/$name: is not part of the exercise")
+            }
+        }
+    }
+    if everything { stray_files(c, mut found)? }
+}
+
+/// Files under `exercises/` that belong to no topic or exercise.
+priv fn stray_files(c: learn.course.Course, mut found: Vec<str>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    for file in learn.course.files_under(c.abs("exercises"))? {
+        let parts = file.split("/")
+        let lesson = parts.len() == 2 && parts[1] == "README.md" && topic_index(c, parts[0]) is .Some(_)
+        if !lesson && !in_exercise(c, file) {
+            found.push("exercises/$file: is not part of the course")
+        }
+    }
+}
+
+priv fn in_exercise(c: learn.course.Course, file: str) -> bool {
+    for i in 0..c.exercises.len() {
+        if file.starts_with("${c.slug(i)}/") { return true }
+    }
+    false
+}

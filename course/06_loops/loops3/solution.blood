@@ -1,0 +1,35 @@
+// loops3: A loop that carries values
+//
+// `loop` names the values it works with and gives each a type and a start:
+//     loop (left: u64 = 100, days: u64 = 0) {
+//         if left == 0 { break days }
+//         continue(left / 2, days + 1)
+//     }
+// `continue(..)` begins the next round with new values: one for each name, in the same order.
+// `break value` ends the loop, and the whole `loop` then has that value.
+// Listing the carried values at the top shows what each round hands to the next, and a
+// `continue` that forgets one of them is refused.
+//
+// Your task: folding a sheet of paper doubles its thickness. `folds` counts how many folds it
+// takes before the sheet is at least `target` thick. Get it accepted and working.
+
+namespace loops3
+
+fn folds(sheet: u64, target: u64) -> u64 {
+    loop (thickness: u64 = sheet, count: u64 = 0) {
+        if thickness >= target {
+            break count
+        }
+        continue(thickness * 2, count + 1)
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "folds needed to reach a thickness" {
+    assert folds(1, 8) == 3
+    assert folds(1, 9) == 4
+    assert folds(3, 100) == 6
+    assert folds(5, 5) == 0
+    assert folds(10, 1) == 0
+}

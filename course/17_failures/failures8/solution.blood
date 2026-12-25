@@ -1,0 +1,57 @@
+// failures8: errdefer
+//
+// A job that fails halfway must not leave things held. `errdefer` is like `defer`, but its
+// action runs only when a failure leaves the block it is written in; in a function's outermost
+// block, that means when the function fails. Use it to undo a step that success should keep:
+//     log.push("table taken")
+//     errdefer log.push("table freed")
+// Only the ones already reached when the failure happens will run, and the last runs first.
+//
+// Your task: booking a concert holds a seat, then a parking space, then charges 30 to a card.
+// When a booking fails, give back what was held, newest first, by logging `release parking`
+// and `release seat`. A booking that works releases nothing.
+
+namespace failures8
+
+@derive(Copy, Show)
+enum BookingError { LotFull, Declined }
+
+fn book(mut log: Vec<str>, spaces: u64, credit: u64) fails { BookingError } {
+    log.push("hold seat")
+    errdefer log.push("release seat")
+
+    if spaces == 0 {
+        fail BookingError.LotFull
+    }
+    log.push("hold parking")
+    errdefer log.push("release parking")
+
+    if credit < 30 {
+        fail BookingError.Declined
+    }
+    log.push("charge 30")
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a booking that works keeps everything" {
+    let log: Vec<str> = []
+    book(mut log, 3, 100)?
+    // `join` makes one string of the log, so that a failure shows all of it.
+    assert std.text.join(log, ", ") == "hold seat, hold parking, charge 30"
+}
+
+test "a full car park releases the seat" {
+    let log: Vec<str> = []
+    let failed = (try book(mut log, 0, 100)) is .Err(_)
+    assert failed
+    assert std.text.join(log, ", ") == "hold seat, release seat"
+}
+
+test "a declined card releases both" {
+    let log: Vec<str> = []
+    let failed = (try book(mut log, 3, 10)) is .Err(_)
+    assert failed
+    let want = "hold seat, hold parking, release parking, release seat"
+    assert std.text.join(log, ", ") == want
+}

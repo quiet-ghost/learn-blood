@@ -1,0 +1,52 @@
+// failures4: try and catch
+//
+// Different problems need different answers. `try` runs a block, and `catch` says what to do
+// for each way it can fail, so that no case is silently left out. Inside the block, `?` jumps
+// to the matching arm. One enum can hold several errors, a variant for each. The
+// arms then work like those of `match`, and each is written with the enum's name:
+//     try {
+//         let millilitres = boil(cups)?
+//         "boiled $millilitres"
+//     } catch {
+//         KettleError.TooFull => "too much water",
+//         KettleError.Unplugged => "plug it in",
+//     }
+//
+// Your task: finish the screen of a parcel locker. An empty locker shows `Nothing to collect`,
+// and a parcel left too long shows `Ask at the desk`.
+
+namespace failures4
+
+@derive(Copy, Show)
+enum LockerError { WrongCode, Empty, Expired }
+
+fn open_door(code: u64) -> u64 fails { LockerError } {
+    if code == 2718 { fail LockerError.Empty }
+    if code == 1414 { fail LockerError.Expired }
+    if code != 3141 { fail LockerError.WrongCode }
+    7
+}
+
+fn screen(code: u64) -> str {
+    try {
+        let door = open_door(code)?
+        "Door $door is open"
+    } catch {
+        LockerError.WrongCode => "Try again",
+        LockerError.Empty => "Nothing to collect",
+        LockerError.Expired => "Ask at the desk",
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the right code opens the door" {
+    assert screen(3141) == "Door 7 is open"
+}
+
+test "every problem has its own message" {
+    assert screen(1234) == "Try again"
+    assert screen(0) == "Try again"
+    assert screen(2718) == "Nothing to collect"
+    assert screen(1414) == "Ask at the desk"
+}

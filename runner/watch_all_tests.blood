@@ -1,0 +1,72 @@
+namespace learn.watch
+
+test "check all shows each exercise as solved, not solved or still to check" {
+    provide { std.sys.MemFs } {
+        learn.course.write_tiny_course("/p")?
+        let c = learn.course.load("/p")?
+        let results: Vec<Mark> = [.Pass, .Fail, .Pass]
+        let plain = learn.style.Style { color: false }
+        assert marks(c, 0, results, plain).text() == "# x #"
+        assert marks(c, 1, results, plain).text() == "."
+        let out: str = std.text.join(all_screen(c, results, 3, plain, 80, 24), "\n")
+        assert out.contains("Checking every exercise")
+        assert out.contains("3 of 4")
+        assert out.contains("many1")
+        assert out.contains("ok  2 solved")
+        assert out.contains("x  1 not solved")
+        assert out.contains("Basics  # x #")
+        assert out.contains("q stop")
+        assert !out.contains("not checked")
+    }
+}
+
+test "an exercise that could not be checked is counted and named apart" {
+    provide { std.sys.MemFs } {
+        learn.course.write_tiny_course("/p")?
+        let c = learn.course.load("/p")?
+        assert mark_of(.Passed) == Mark.Pass
+        assert mark_of(.NotFetched) == Mark.Skip
+        assert mark_of(.Compile) == Mark.Fail
+        let results: Vec<Mark> = [.Pass, .Skip, .Fail]
+        let plain = learn.style.Style { color: false }
+        assert marks(c, 0, results, plain).text() == "# . x"
+        let out: str = std.text.join(all_screen(c, results, 3, plain, 80, 24), "\n")
+        assert out.contains("1 solved")
+        assert out.contains("1 not solved")
+        assert out.contains(".  1 not checked")
+        let skipped: Vec<str> = ["two", "four"]
+        assert run_summary(results, 4, false, skipped)
+            == "Checked all: 1 of 4 pass. Not checked, a package is missing: two, four."
+        let none: Vec<str> = []
+        assert run_summary(results, 4, true, none) == "Stopped after 3 of 4: 1 pass."
+    }
+}
+
+test "a row of check-all has two spaces after its mark" {
+    let fancy = learn.style.Style { color: false, unicode: true }
+    assert check_row(1, 4, .Pass, "one1", fancy) == "[1/4] ✓  one1"
+    assert check_row(2, 4, .Fail, "one2", fancy) == "[2/4] ✗  one2"
+    assert check_row(3, 4, .Skip, "one3", fancy) == "[3/4] ○  one3"
+    let plain = learn.style.Style { color: false }
+    assert check_row(1, 4, .Pass, "one1", plain) == "[1/4] ok  one1"
+    assert check_row(2, 4, .Fail, "one2", plain) == "[2/4] x   one2"
+}
+
+test "check all fits every window" {
+    provide { std.sys.MemFs } {
+        learn.course.write_tiny_course("/p")?
+        let c = learn.course.load("/p")?
+        let results: Vec<Mark> = [.Pass, .Skip, .Fail]
+        let style = learn.style.Style { color: true, unicode: true }
+        for cols in [40u64, 60, 80, 120, 200] {
+            for rows in [10u64, 15, 24, 50] {
+                let out = all_screen(c, results, 3, style, cols, rows)
+                assert out.len() == rows
+                for line in out { assert learn.style.text_width(learn.style.clean(line)) <= cols }
+                let seen: str = learn.style.clean(std.text.join(out, "\n"))
+                assert seen.contains("not solved")
+                assert seen.contains("stop")
+            }
+        }
+    }
+}

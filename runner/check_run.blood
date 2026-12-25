@@ -1,0 +1,151 @@
+/// The slot folder Blood checks in, and the command that runs there.
+namespace learn.check
+
+/// Blood's per-test limit, in seconds.
+priv const TEST_SECONDS: str = "10"
+/// For Blood itself, so a stuck compiler can't hold the runner for ever.
+priv const RUN_LIMIT_NS: u64 = 120_000_000_000
+
+/// A package folder with its own store. Blood answers from the first folder a store saw,
+/// so a store is never shared between two folders.
+pub struct Slot {
+    pub dir: str
+    pub store: str
+    pub lock: str
+}
+
+pub fn Slot.under(folder: str) -> Slot {
+    Slot { dir: "$folder/package", store: "$folder/store", lock: "$folder/lock" }
+}
+
+/// Puts exactly `files` into the slot's folder.
+pub fn stage(slot: Slot, files: Vec<learn.workdir.File>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    try {
+        std.sys.Fs.remove_tree(slot.dir)?
+    } catch {
+        e => fail learn.course.io_error("clear ${slot.dir}", e)
+    }
+    for file in files {
+        learn.course.write_file("${slot.dir}/${file.name}", file.text)?
+    }
+}
+
+pub fn test_args() -> Vec<str> {
+    ["test", "--json", "--timeout", TEST_SECONDS, "--show-output"]
+}
+
+pub fn blood_command(slot: Slot, args: Vec<str>) -> std.sys.Command needs { std.sys.Env } {
+    let stored: Vec<str> = ["--db", slot.store.clone()]
+    for arg in args {
+        stored.push(arg.clone())
+    }
+    slot_command(slot, stored)
+}
+
+/// Downloads what the slot's `package.lock` names. `pkg` opens no store and refuses `--db`.
+pub fn fetch_command(slot: Slot) -> std.sys.Command needs { std.sys.Env } {
+    slot_command(slot, ["pkg", "fetch"])
+}
+
+priv fn slot_command(slot: Slot, args: Vec<str>) -> std.sys.Command needs { std.sys.Env } {
+    let command = std.sys.command("blood")
+    for arg in args {
+        command.args.push(arg.clone())
+    }
+    command.cwd = slot.dir.clone()
+    command.timeout_ns = RUN_LIMIT_NS
+    command.env = .Some(quiet_env())
+    command
+}
+
+priv fn quiet_env() -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = []
+    for pair in std.sys.Env.vars() {
+        if pair.0 != "" && pair.0 != "BLOOD_TOOLCHAIN_AUTO" {
+            env.push("${pair.0}=${pair.1}")
+        }
+    }
+    // Nothing may stop a check to ask whether to download a compiler.
+    env.push("BLOOD_TOOLCHAIN_AUTO=0")
+    env
+}
+
+/// Blood leads its own process group so that stopping it stops what it started.
+priv fn spawn_options() -> std.sys.SpawnOptions {
+    std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        own_group: true,
+        reset_sigpipe: true,
+    }
+}
+
+pub fn ran_of(output: std.sys.Output) -> learn.outcome.Ran {
+    let status: Option<u8> = match output.status {
+        .Code { code } => .Some(code),
+        _ => .None,
+    }
+    learn.outcome.Ran { stdout: output.stdout.clone(), stderr: output.stderr.clone(), status }
+}
+
+priv linear enum Waited {
+    Still { child: std.sys.IoChild }
+    Ended { output: std.sys.Output }
+    /// No answer to be had. The process has been stopped.
+    Lost { why: str }
+}
+
+/// Gives a running Blood up to `wait_ns` more.
+priv fn wait_for(move child: std.sys.IoChild, wait_ns: u64) -> Waited needs { std.sys.Process } {
+    let running: std.sys.IoChild = move child
+    let exited: Option<std.sys.Exit> = try {
+        running.wait_within(wait_ns)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.IoChild.abort(move running)
+            let why = if kind is .TimedOut {
+                "Blood did not answer within two minutes, so it was stopped."
+            } else {
+                "Lost track of `blood`: ${kind.message()}."
+            }
+            return .Lost { why }
+        }
+    }
+    if exited is .None { return .Still { child: running } }
+    let output: std.sys.Output = try {
+        std.sys.IoChild.close(move running)?
+    } catch {
+        std.sys.IoError { kind, .. } => return .Lost { why: "Could not read what Blood said: ${kind.message()}." }
+    }
+    .Ended { output }
+}
+
+pub fn context_of(c: learn.course.Course, i: u64, files: Vec<learn.workdir.File>) -> learn.outcome.Context {
+    let sources: Vec<learn.outcome.Source> = []
+    for file in files {
+        sources.push(learn.outcome.Source { name: file.name.clone(), text: file.text.clone() })
+    }
+    learn.outcome.Context {
+        name: c.exercises[i].name.clone(),
+        dir: c.work_dir(i),
+        toolchain: c.toolchain.clone(),
+        files: sources,
+    }
+}
+
+/// Stages the text the caller saw, not whatever is on disk by now.
+priv fn use_snapshot(mut files: Vec<learn.workdir.File>, snap: learn.workdir.Snapshot, name: str)
+    fails { learn.course.Error } {
+    for i in 0..files.len() {
+        if files[i].learner {
+            let .Some(text) = snap.text(files[i].name) else {
+                fail learn.course.Error {
+                    text: "${files[i].name} is missing. `./learn-blood reset $name` puts it back.",
+                }
+            }
+            files[i].text = text
+        }
+    }
+}

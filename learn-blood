@@ -1,0 +1,159 @@
+#!/bin/sh
+# Builds the runner when its sources change, then runs it.
+set -u
+
+# Follow symlinks to the launcher, so the project folder is the real one.
+self=$0
+case $self in */*) ;; *) self=./$self ;; esac
+while [ -h "$self" ]; do
+    target=$(ls -ld "$self" | sed 's/^.* -> //')
+    case $target in
+        /*) self=$target ;;
+        *) self=${self%/*}/$target ;;
+    esac
+done
+root=$(CDPATH= cd -P "${self%/*}/" && pwd) || exit 1
+
+runner=$root/runner
+state=$root/.learn-blood
+bin=$state/bin/learn
+stamp=$state/bin/learn.sum
+lock=$state/build.lock
+tmp=$state/bin/learn.new.$$
+version=$(sed -n 's/.*toolchain:[^"]*"\([^"]*\)".*/\1/p' "$runner/package.blood")
+
+if ! command -v blood >/dev/null 2>&1; then
+    printf '%s\n' \
+        "learn-blood needs Blood, and 'blood' is not on your PATH." \
+        "Install it with:" \
+        "  curl -fsSLO https://github.com/anomalyco/blood/raw/v$version/tools/install/install.sh" \
+        "  sh install.sh --version $version" \
+        "Then add it to your PATH:" \
+        '  export PATH="$HOME/.blood/bin:$PATH"' >&2
+    exit 1
+fi
+
+sources=$(cksum "$runner"/*.blood | cksum)
+
+up_to_date() {
+    built=
+    if [ -f "$stamp" ]; then read -r built <"$stamp"; fi
+    [ -x "$bin" ] && [ "$built" = "$sources" ]
+}
+
+# Removes a lock whose owner is gone. Only one start may do this at a time, and it looks again
+# first, so a lock another start has just taken is never removed for the old one.
+clear_stale() {
+    if ! mkdir "$lock.clear" 2>/dev/null; then
+        # Left behind by a start that was killed here.
+        blocked=$((blocked + 1))
+        if [ "$blocked" -ge 10 ]; then
+            rmdir "$lock.clear" 2>/dev/null
+            blocked=0
+        fi
+        return 1
+    fi
+    owner=
+    if [ -f "$lock/pid" ]; then read -r owner <"$lock/pid"; fi
+    if [ -z "$owner" ] || ! kill -0 "$owner" 2>/dev/null; then
+        mv "$lock" "$lock.stale.$$" 2>/dev/null && rm -rf "$lock.stale.$$"
+    fi
+    rmdir "$lock.clear"
+}
+
+# One build at a time: two builds must not share the store.
+take_lock() {
+    unowned=0
+    blocked=0
+    until mkdir "$lock" 2>/dev/null; do
+        if [ ! -d "$lock" ] && [ ! -w "$state" ]; then
+            printf 'learn-blood cannot write to %s\n' "$state" >&2
+            exit 1
+        fi
+        owner=
+        if [ -f "$lock/pid" ]; then read -r owner <"$lock/pid"; fi
+        stale=
+        if [ -n "$owner" ]; then
+            kill -0 "$owner" 2>/dev/null || stale=yes
+        else
+            unowned=$((unowned + 1))
+            if [ "$unowned" -ge 5 ]; then stale=yes; fi
+        fi
+        if [ -n "$stale" ] && clear_stale; then
+            unowned=0
+            continue
+        fi
+        sleep 1
+    done
+    printf '%s\n' "$$" >"$lock/pid"
+}
+
+build() {
+    mkdir -p "$state/bin" || exit 1
+    take_lock
+    trap 'rm -rf "$lock" "$tmp"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    # Another run may have built it while this one waited.
+    if ! up_to_date; then
+        printf 'Building the runner. This happens on first use and after it changes.\n' >&2
+        if (cd "$runner" && blood --db "$state/build" build -o "$tmp") >&2; then
+            mv -f "$tmp" "$bin" && printf '%s\n' "$sources" >"$stamp" || exit 1
+        else
+            printf '\n%s\n%s\n' \
+                "The runner did not build. Blood's output is above." \
+                "If it says the toolchain is missing, run: blood toolchain install $version" >&2
+            exit 1
+        fi
+    fi
+    rm -rf "$lock" "$tmp"
+    trap - EXIT HUP INT TERM
+}
+
+up_to_date || build
+
+# Only watch mode and the list take over the screen.
+screen=yes
+value=
+for arg in "$@"; do
+    if [ -n "$value" ]; then
+        value=
+        continue
+    fi
+    case $arg in
+        --edit-cmd) value=yes ;;
+        -h | --help | --version) screen= ;;
+        -*) ;;
+        list) break ;;
+        *)
+            screen=
+            break
+            ;;
+    esac
+done
+
+saved=
+if [ -t 0 ]; then saved=$(stty -g 2>/dev/null) || saved=; fi
+# Stay alive through a signal, so the terminal is put back after the runner exits.
+# A TERM or HUP sent to this shell alone is not passed on: sh can only act on it while it waits
+# for a background command, and it starts those with Ctrl-C ignored.
+trap ':' HUP INT QUIT TERM
+
+LEARN_BLOOD_ROOT=$root "$bin" "$@"
+status=$?
+
+if [ -n "$saved" ]; then stty "$saved" 2>/dev/null; fi
+# 101 is a Blood trap, and 129 and up is a signal.
+if [ "$status" -eq 101 ] || [ "$status" -ge 129 ]; then
+    if [ -n "$screen" ] && [ -t 1 ]; then printf '\033[?25h\033[?1049l'; fi
+    case $status in
+        129 | 130 | 143) ;;
+        *)
+            printf '%s\n%s\n' \
+                "learn-blood stopped unexpectedly (status $status). Your exercise files are untouched." \
+                "To check the current exercise without the full screen view: ./learn-blood run" >&2
+            ;;
+    esac
+fi
+exit "$status"

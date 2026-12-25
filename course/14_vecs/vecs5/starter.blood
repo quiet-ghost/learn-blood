@@ -1,0 +1,40 @@
+// vecs5: Comprehensions
+//
+// A comprehension builds a new Vec in one line: what each item becomes, then where the items
+// come from, then, if you like, which ones to keep.
+//     let squares: Vec<u64> = [n * n for n in 1..=4]          // 1, 4, 9, 16
+//     let long: Vec<u64> = [s for s in seconds if s > 60]
+// A loop with `push` says how to fill a list. A comprehension says what is in it, with no
+// empty list to set up and no `push` to forget.
+//
+// Your task: a bakery works with prices in cents. `with_box` adds the cost of a box to every
+// price. `day_old` takes only the prices under 300 and halves them.
+
+namespace vecs5
+
+fn with_box(prices: Vec<u64>, box_cost: u64) -> Vec<u64> {
+    ?1: Vec<u64>
+}
+
+fn day_old(prices: Vec<u64>) -> Vec<u64> {
+    ?2: Vec<u64>
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "every price gets the box added" {
+    let boxed = with_box([120, 450, 300], 25)
+    assert boxed.len() == 3
+    assert boxed[0] == 145
+    assert boxed[1] == 475
+    assert boxed[2] == 325
+    assert with_box([], 25).len() == 0
+}
+
+test "only the cheaper things are halved" {
+    let marked = day_old([120, 450, 300, 299])
+    assert marked.len() == 2
+    assert marked[0] == 60
+    assert marked[1] == 149
+    assert day_old([500, 900]).len() == 0
+}

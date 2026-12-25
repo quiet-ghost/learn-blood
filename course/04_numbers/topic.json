@@ -1,0 +1,26 @@
+{
+  "title": "Numbers",
+  "guide": "traps",
+  "exercises": [
+    {
+      "name": "numbers1",
+      "concept": "integer types don't mix",
+      "fails": "compile:type_mismatch"
+    },
+    {
+      "name": "numbers2",
+      "concept": "converting and dividing",
+      "fails": "test"
+    },
+    {
+      "name": "numbers3",
+      "concept": "overflow and widening",
+      "fails": "trap:integer_overflow"
+    },
+    {
+      "name": "numbers4",
+      "concept": "wrapping, saturating, clamping",
+      "fails": "compile:typed_hole"
+    }
+  ]
+}

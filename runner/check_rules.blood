@@ -1,0 +1,176 @@
+/// What passing tests don't prove: that the tests are still the course's, that the code keeps
+/// the exercise's rules, and that the learner's own tests would notice a broken version.
+namespace learn.check
+
+priv const MARKER: str = "// --- Tests:"
+
+/// What to do after one run.
+priv enum Next {
+    Finished { result: learn.outcome.Outcome }
+    Again { files: Vec<learn.workdir.File> }
+}
+
+priv fn next_step(mut plan: Plan, move seen: learn.outcome.Outcome) -> Next {
+    if plan.passed is .None { return after_own_run(mut plan, move seen) }
+    after_mutant(mut plan, move seen)
+}
+
+priv fn after_own_run(mut plan: Plan, move seen: learn.outcome.Outcome) -> Next {
+    if seen.kind != .Passed { return .Finished { result: seen } }
+    if plan.tests_changed {
+        let text = "Everything passes, but the tests that came with this exercise have been changed or removed, so it doesn't count as done yet.\nUndo your edits to them, or run `./learn-blood reset ${plan.context.name}` to start over (this replaces your work)."
+        return .Finished { result: not_done(seen, .TestsChanged, text) }
+    }
+    if broken_rule(plan.files, plan.rules) is .Some(why) {
+        return .Finished { result: not_done(seen, .RuleBroken, why) }
+    }
+    if plan.mutants.is_empty() { return .Finished { result: seen } }
+    for mutant in plan.mutants {
+        if mutate(plan.files, mutant) is .None {
+            let text = "Your tests pass, but the code above them has changed, so they can't be tried against broken versions of it.\nPut that code back, or run `./learn-blood reset ${plan.context.name}` to start over (this replaces your work)."
+            return .Finished { result: not_done(seen, .CodeChanged, text) }
+        }
+    }
+    plan.mutant = 0
+    plan.passed = .Some(seen)
+    next_mutant(plan)
+}
+
+priv fn after_mutant(mut plan: Plan, move seen: learn.outcome.Outcome) -> Next {
+    // A run that never happened says nothing about whether the tests notice the mutant.
+    if seen.kind is .ToolFailed || seen.kind is .NotFetched { return .Finished { result: seen } }
+    let own = plan.passed.clone() ?? seen.clone()
+    if seen.kind is .Passed {
+        let say = plan.mutants[plan.mutant].say.clone()
+        let text = "Your tests pass, but they didn't notice a broken version of the code:\n  $say\nAdd a test that fails when the code does that."
+        return .Finished { result: not_done(own, .MutantSurvived, text) }
+    }
+    plan.mutant += 1
+    if plan.mutant < plan.mutants.len() { return next_mutant(plan) }
+    .Finished { result: own }
+}
+
+priv fn next_mutant(plan: Plan) -> Next {
+    // Every mutant was tried against these files before the first one ran.
+    let files = mutate(plan.files, plan.mutants[plan.mutant]) ?? plan.files.clone()
+    .Again { files }
+}
+
+priv fn not_done(own: learn.outcome.Outcome, kind: learn.outcome.Kind, text: str) -> learn.outcome.Outcome {
+    learn.outcome.Outcome { kind, code: "", key: "", text: text.clone(), passed: own.passed, total: own.total }
+}
+
+/// The files with the mutant applied; `.None` unless `find` is there exactly once,
+/// comments and test blocks aside.
+pub fn mutate(files: Vec<learn.workdir.File>, mutant: learn.course.Mutant) -> Option<Vec<learn.workdir.File>> {
+    let hits: u64 = 0
+    let file_at: u64 = 0
+    let at: u64 = 0
+    for i in 0..files.len() {
+        if files[i].learner && files[i].name.ends_with(".blood") {
+            for found in code_matches(files[i].text, mutant.find) {
+                hits += 1
+                file_at = i
+                at = found
+            }
+        }
+    }
+    if hits != 1 { return .None }
+    let out = files.clone()
+    let text: view str = files[file_at].text
+    let changed = "${text[0..at]}${mutant.replace}${text[at + mutant.find.len()..]}"
+    out[file_at].text = changed
+    .Some(out)
+}
+
+/// Where `find` occurs in the code itself: a comment or a learner's test may well quote it.
+pub fn code_matches(text: str, find: str) -> Vec<u64> {
+    let found: Vec<u64> = []
+    if find.is_empty() { return found }
+    let code = blank_tests(blank_comments(text))
+    let from: u64 = 0
+    while (try code.find_from(find, from)).ok() is .Some(at) {
+        found.push(at)
+        from = at + find.len()
+    }
+    found
+}
+
+/// The text with top-level test blocks overwritten by spaces, so offsets stay the same.
+priv fn blank_tests(text: str) -> str {
+    let out: str = ""
+    let inside = false
+    let from: u64 = 0
+    while from < text.len() {
+        let newline = text.find_from("\n", from) ?? text.len() - 1
+        let line: view str = text[from..newline + 1]
+        let opens = !inside && line.starts_with("test \"")
+        if opens { inside = true }
+        if inside {
+            for _ in 0..line.len() { out.push(" ") }
+            let one_line = opens && line.trim_view().ends_with("}")
+            if line.starts_with("}") || one_line { inside = false }
+        } else {
+            out.push(line)
+        }
+        from = newline + 1
+    }
+    out
+}
+
+/// Everything under the marker line, ignoring trailing spaces and blank lines at the end.
+pub fn below_marker(text: str) -> Option<str> {
+    let lines = text.lines()
+    let start: u64 = 0
+    while start < lines.len() && !lines[start].starts_with(MARKER) { start += 1 }
+    if start == lines.len() { return .None }
+    let kept: str = ""
+    let blank: u64 = 0
+    for i in start + 1..lines.len() {
+        let line: view str = lines[i].trim_end_view()
+        if line == "" {
+            blank += 1
+        } else {
+            for _ in 0..blank { kept.push("\n") }
+            blank = 0
+            kept.push(line)
+            kept.push("\n")
+        }
+    }
+    .Some(kept)
+}
+
+priv fn test_titles(text: str) -> Vec<str> {
+    let titles: Vec<str> = []
+    for line in text.lines() {
+        if line.starts_with("test \"") {
+            if (try line.find_from("\"", 6)).ok() is .Some(end) {
+                titles.push(line[6..end].clone())
+            }
+        }
+    }
+    titles
+}
+
+/// Whether the tests under the marker differ from the starter's, or one of its tests is gone.
+priv fn tests_differ(starter: Vec<learn.workdir.File>, snap: learn.workdir.Snapshot, learner_tests: bool) -> bool {
+    let present: Vec<str> = []
+    for file in starter {
+        if file.learner {
+            let now = snap.text(file.name) ?? ""
+            for title in test_titles(now) { present.push(title.clone()) }
+        }
+    }
+    for file in starter {
+        if !file.learner || !file.name.ends_with(".blood") { continue }
+        for title in test_titles(file.text) {
+            if !present.contains(title) { return true }
+        }
+        if learner_tests { continue }
+        let wanted = below_marker(file.text)
+        if wanted is .None { continue }
+        let now = snap.text(file.name) ?? ""
+        if below_marker(now) != wanted { return true }
+    }
+    false
+}

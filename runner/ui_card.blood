@@ -1,0 +1,116 @@
+// Framed cards, and the labelled entries of an explanation.
+namespace learn.ui
+
+priv const MIN_CARD: u64 = 8
+priv const LABEL_COLUMN: u64 = 10
+priv const STACKED_BELOW: u64 = 50
+
+/// A rounded frame around rows already wrapped to `width - 4`. `corner` sits in the bottom
+/// border, on the right; an empty one is left out.
+pub fn card(title: str, rows: Vec<Line>, corner: Line, tone: Tone, width: u64, s: learn.style.Style) -> Vec<Line> {
+    let wide: u64 = std.num.max<u64>(width, MIN_CARD)
+    let inner = wide - 4
+    let edge: Ink = .Frame(tone)
+    let flat = either(s, "─", "-")
+    let side = either(s, "│", "|")
+    let out: Vec<Line> = []
+
+    let top = Line.of(either(s, "╭─", "+-"), edge)
+    let name = clip_line(Line.of(title, .Strong(tone)), wide - 5, s)
+    if name.width() > 0 {
+        top.push(" ", .Plain)
+        top.join(name)
+        top.push(" ", .Plain)
+    }
+    top.push(std.text.repeat(flat, wide.saturating_sub(top.width() + 1)), edge)
+    top.push(either(s, "╮", "+"), edge)
+    out.push(top)
+
+    for row in rows {
+        // A row that is too long is wrapped here: it must not push the border out.
+        for part in wrap_line(row, inner, 0) {
+            let line = Line.of(side, edge)
+            line.push(" ", .Plain)
+            line.join(part)
+            line.push(std.text.repeat(" ", inner.saturating_sub(part.width())), .Plain)
+            line.push(" ", .Plain)
+            line.push(side, edge)
+            out.push(line)
+        }
+    }
+
+    let bottom = Line.of(either(s, "╰", "+"), edge)
+    if corner.width() > 0 {
+        let note = clip_line(corner, wide - 5, s)
+        bottom.push(std.text.repeat(flat, wide.saturating_sub(note.width() + 5)), edge)
+        bottom.push(" ", .Plain)
+        bottom.join(note)
+        bottom.push(" ", .Plain)
+        bottom.push(flat, edge)
+    } else {
+        bottom.push(std.text.repeat(flat, wide - 2), edge)
+    }
+    bottom.push(either(s, "╯", "+"), edge)
+    out.push(bottom)
+    out
+}
+
+/// Lines that start with `What:`, `Why:` or `Look for:`, with the lines that continue them:
+/// the labels in one column and the text beside them, or above it when it is narrow. Other
+/// text is just wrapped.
+pub fn labelled(text: str, tone: Tone, width: u64, s: learn.style.Style) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let label: str = ""
+    let said: str = ""
+    for line in text.lines() {
+        let trimmed: str = line.trim()
+        if label_of(line) is .Some(found) {
+            push_entry(mut out, label, said, tone, width, s)
+            said = line[found.len()..].trim()
+            label = found.clone()
+        } else if !label.is_empty() && !trimmed.is_empty() {
+            if !said.is_empty() { said.push(" ") }
+            said.push(trimmed)
+        } else {
+            push_entry(mut out, label, said, tone, width, s)
+            label = ""
+            said = ""
+            for row in wrap_line(prose(line, .Plain, s), width, 0) { out.push(row.clone()) }
+        }
+    }
+    push_entry(mut out, label, said, tone, width, s)
+    out
+}
+
+priv fn label_of(line: str) -> Option<str> {
+    for label in ["What:", "Why:", "Look for:"] {
+        if line.starts_with(label) { return .Some(label.clone()) }
+    }
+    .None
+}
+
+// `label` still has its colon; nothing is written for an empty one.
+priv fn push_entry(mut out: Vec<Line>, label: str, said: str, tone: Tone, width: u64, s: learn.style.Style) {
+    if label.is_empty() { return }
+    let name: str = label[0..label.len() - 1].clone()
+    let stacked = width < STACKED_BELOW
+    let indent: u64 = if stacked { 2 } else { LABEL_COLUMN }
+    let text = capitalized(said)
+    let rows = wrap_line(prose(text, .Plain, s), width.saturating_sub(indent), 0)
+    if stacked { out.push(Line.of(name, .Strong(tone))) }
+    for i in 0..rows.len() {
+        let line = Line.new()
+        if !stacked && i == 0 { line.push(name, .Strong(tone)) }
+        line.push(std.text.repeat(" ", indent.saturating_sub(line.width())), .Plain)
+        line.join(rows[i])
+        out.push(line)
+    }
+}
+
+priv fn capitalized(text: str) -> str {
+    if text.is_empty() || text.byte(0) < 'a' || text.byte(0) > 'z' { return text.clone() }
+    let out: str = ""
+    std.text.push_scalar(mut out, (text.byte(0) - 32).to_u32())
+    out.push(text[1..])
+    out
+}

@@ -1,0 +1,60 @@
+// services6: Reading what a program printed
+//
+// The screen is a service too, `std.sys.Stdio`, so a test can check exactly what a user
+// would see. `write_out` prints text as given: you write the `\n` yourself, and it can fail:
+//     std.sys.Stdio.write_out("Hello, $name\n")?      put `std.sys.IoError` in `fails`
+//
+// The layer `std.sys.Stdio.Capture` keeps what is printed instead of showing it, and a test
+// reads it back with `std.sys.Stdio.Capture.stdout_text()?`. Your function does not change for
+// the test: `main` gives it the real screen, and the test a captured one.
+//
+// Your task: write `print_scores`. It prints one `name: points` line for each score, in
+// order. With no scores it prints the line `no scores yet`.
+
+namespace services6
+
+struct Score {
+    name: str,
+    points: u64,
+}
+
+fn print_scores(scores: [Score]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if scores.len() == 0 {
+        std.sys.Stdio.write_out("no scores yet\n")?
+    }
+    for score in scores {
+        std.sys.Stdio.write_out("${score.name}: ${score.points}\n")?
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let scores = [Score { name: "Ada", points: 12 }, Score { name: "Grace", points: 9 }]
+    print_scores(scores)?
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "one line for each score, in order" {
+    provide { std.sys.Stdio.Capture } {
+        print_scores([
+            Score { name: "Grace", points: 30 },
+            Score { name: "Alan", points: 7 },
+            Score { name: "Ada", points: 0 },
+        ])?
+        assert std.sys.Stdio.Capture.stdout_text()? == "Grace: 30\nAlan: 7\nAda: 0\n"
+    }
+}
+
+test "an empty board" {
+    provide { std.sys.Stdio.Capture } {
+        print_scores([])?
+        assert std.sys.Stdio.Capture.stdout_text()? == "no scores yet\n"
+    }
+}
+
+test "what the program prints" {
+    provide { std.sys.Stdio.Capture } {
+        main()?
+        assert std.sys.Stdio.Capture.stdout_text()? == "Ada: 12\nGrace: 9\n"
+    }
+}

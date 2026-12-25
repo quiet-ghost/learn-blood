@@ -1,0 +1,42 @@
+// if1: Choosing with `if`
+//
+// `if` picks between two blocks, and the whole of it is a value:
+//     let price = if age < 12 { 5 } else { 9 }
+// No parentheses go around the condition. An `if` that supplies a value needs an `else`, and
+// every branch must give the same type, so no case is left without an answer. More cases are
+// chained with `else if`:
+//     if points > 90 { "gold" } else if points > 50 { "silver" } else { "bronze" }
+// Blood tries the conditions from the top, takes the first that is true and skips the rest.
+//
+// Your task: a harbour posts a warning for the wind speed: "calm" below 30, "windy" from 30,
+// "gale" from 60 and "storm" from 90. Fix `wind_warning`.
+
+namespace if1
+
+fn wind_warning(speed: u64) -> str {
+    if speed >= 30 {
+        "windy"
+    } else if speed >= 60 {
+        "gale"
+    } else if speed >= 90 {
+        "storm"
+    } else {
+        "calm"
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "light winds" {
+    assert wind_warning(0) == "calm"
+    assert wind_warning(29) == "calm"
+    assert wind_warning(30) == "windy"
+    assert wind_warning(59) == "windy"
+}
+
+test "strong winds" {
+    assert wind_warning(60) == "gale"
+    assert wind_warning(89) == "gale"
+    assert wind_warning(90) == "storm"
+    assert wind_warning(140) == "storm"
+}

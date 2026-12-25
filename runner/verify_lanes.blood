@@ -1,0 +1,215 @@
+/// One of the places verify runs Blood in, and what it is doing there.
+namespace learn.verify
+
+/// How long one running check is waited for before the next lane gets a look.
+priv const LOOK_NS: u64 = 2_000_000
+
+priv linear enum Lane {
+    Free
+    /// `asked` is the refusal that had a package fetched before this run.
+    Running { job: u64, child: std.sys.IoChild, asked: Option<str> }
+    /// Downloading a package before the lane's run is made again.
+    Fetching { job: u64, child: std.sys.IoChild, asked: str }
+}
+
+/// What a lane's process is up to.
+priv linear enum Waited {
+    Still { child: std.sys.IoChild }
+    Ended { output: std.sys.Output }
+    Lost { why: str }
+}
+
+/// One step of lane `k`: look at what it is running, or give it the next run.
+priv fn turn(move lane: Lane, k: u64, scratch: str, work: Vec<Work>, mut runs: Runs, mut problems: u64) -> Lane
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let slot = learn.check.Slot.under("$scratch/w$k")
+    match move lane {
+        .Running { job, child, asked } => {
+            let ended: Option<str> = .None
+            let after = look(move child, job, work[job], slot, asked.clone(), mut ended)
+            if ended is .Some(problem) { report(mut runs, job, problem, mut problems) }
+            after
+        }
+        .Fetching { job, child, asked } => {
+            let ended: Option<str> = .None
+            let after = look_fetch(move child, job, work[job], slot, asked.clone(), mut ended)
+            if ended is .Some(problem) { report(mut runs, job, problem, mut problems) }
+            after
+        }
+        .Free => {
+            if runs.next >= work.len() || runs.broken is .Some(_) { return .Free }
+            let job = runs.next
+            runs.next += 1
+            let started: Lane = try {
+                start(slot, job, work[job])?
+            } catch {
+                learn.course.Error { text } => {
+                    runs.broken = .Some(text.clone())
+                    .Free
+                }
+            }
+            started
+        }
+    }
+}
+
+/// Stages the run in the lane's folder and starts Blood there.
+priv fn start(slot: learn.check.Slot, job: u64, work: Work) -> Lane
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { learn.course.Error } {
+    learn.check.stage(slot, work.files)?
+    let child = spawn_blood(learn.check.blood_command(slot, args_for(work.want)))?
+    .Running { job, child, asked: .None }
+}
+
+priv fn spawn_blood(command: std.sys.Command) -> std.sys.IoChild
+    needs { std.sys.Process } fails { learn.course.Error } {
+    // Blood stays in our process group, so Ctrl-C stops it too.
+    let options = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        own_group: false,
+        reset_sigpipe: true,
+    }
+    let child: std.sys.IoChild = try {
+        std.sys.spawn_io(command, options)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail learn.course.Error {
+            text: "Could not run `blood`: ${kind.message()}. Is it installed and on your PATH?",
+        }
+    }
+    child
+}
+
+priv fn args_for(want: Want) -> Vec<str> {
+    if want is .Clean { return ["check", "--json"] }
+    learn.check.test_args()
+}
+
+priv fn wait_a_moment(move child: std.sys.IoChild) -> Waited needs { std.sys.Process } {
+    let running: std.sys.IoChild = move child
+    let exited: Option<std.sys.Exit> = try {
+        running.wait_within(LOOK_NS)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.IoChild.abort(move running)
+            let why = if kind is .TimedOut {
+                "Blood did not answer within two minutes, so it was stopped."
+            } else {
+                "lost track of `blood`: ${kind.message()}."
+            }
+            return .Lost { why }
+        }
+    }
+    if exited is .None { return .Still { child: running } }
+    let output: std.sys.Output = try {
+        std.sys.IoChild.close(move running)?
+    } catch {
+        std.sys.IoError { kind, .. } => return .Lost { why: "could not read what Blood said: ${kind.message()}." }
+    }
+    .Ended { output }
+}
+
+/// Waits a moment for a lane's run. Once the lane has its answer it is free and `ended`
+/// holds the problem, or "".
+priv fn look(
+    move child: std.sys.IoChild,
+    job: u64,
+    work: Work,
+    slot: learn.check.Slot,
+    asked: Option<str>,
+    mut ended: Option<str>,
+) -> Lane needs { std.sys.Process, std.sys.Env } {
+    let waited = wait_a_moment(move child)
+    match move waited {
+        .Still { child: still } => .Running { job, child: still, asked: asked.clone() },
+        .Lost { why } => {
+            ended = .Some("${work.label}: $why")
+            .Free
+        }
+        .Ended { output } => {
+            let ran = learn.check.ran_of(output)
+            let wanted = learn.outcome.wants_fetch(ran)
+            if wanted is .None {
+                ended = .Some(judge(work, output) ?? "")
+                .Free
+            } else if asked is .None {
+                fetch(job, work, slot, wanted ?? "", mut ended)
+            } else {
+                ended = .Some(unfetched(work, wanted ?? "", ran))
+                .Free
+            }
+        }
+    }
+}
+
+priv fn fetch(job: u64, work: Work, slot: learn.check.Slot, asked: str, mut ended: Option<str>) -> Lane
+    needs { std.sys.Process, std.sys.Env } {
+    let started: Lane = try {
+        let child = spawn_blood(learn.check.fetch_command(slot))?
+        .Fetching { job, child, asked: asked.clone() }
+    } catch {
+        learn.course.Error { text } => {
+            ended = .Some("${work.label}: $text")
+            .Free
+        }
+    }
+    started
+}
+
+/// Like `look`, for a download. When it works, the staged run is made again.
+priv fn look_fetch(
+    move child: std.sys.IoChild,
+    job: u64,
+    work: Work,
+    slot: learn.check.Slot,
+    asked: str,
+    mut ended: Option<str>,
+) -> Lane needs { std.sys.Process, std.sys.Env } {
+    let waited = wait_a_moment(move child)
+    match move waited {
+        .Still { child: still } => .Fetching { job, child: still, asked: asked.clone() },
+        .Lost { why } => {
+            let lost = learn.outcome.Ran { stdout: "", stderr: why.clone(), status: .None }
+            ended = .Some(unfetched(work, asked, lost))
+            .Free
+        }
+        .Ended { output } => {
+            let ran = learn.check.ran_of(output)
+            if ran.status == .Some(0) {
+                run_again(job, work, slot, asked, mut ended)
+            } else {
+                ended = .Some(unfetched(work, asked, ran))
+                .Free
+            }
+        }
+    }
+}
+
+priv fn run_again(job: u64, work: Work, slot: learn.check.Slot, asked: str, mut ended: Option<str>) -> Lane
+    needs { std.sys.Process, std.sys.Env } {
+    let started: Lane = try {
+        let child = spawn_blood(learn.check.blood_command(slot, args_for(work.want)))?
+        .Running { job, child, asked: .Some(asked.clone()) }
+    } catch {
+        learn.course.Error { text } => {
+            ended = .Some("${work.label}: $text")
+            .Free
+        }
+    }
+    started
+}
+
+/// The problem of a run whose package could not be had.
+priv fn unfetched(work: Work, asked: str, answer: learn.outcome.Ran) -> str {
+    let failed = learn.outcome.fetch_failed(asked, answer, work.context)
+    judge_outcome(work.label, work.want, failed) ?? ""
+}
+
+priv fn release(move lane: Lane) needs { std.sys.Process } {
+    match move lane {
+        .Free => (),
+        .Running { child, .. } => std.sys.IoChild.abort(move child),
+        .Fetching { child, .. } => std.sys.IoChild.abort(move child),
+    }
+}

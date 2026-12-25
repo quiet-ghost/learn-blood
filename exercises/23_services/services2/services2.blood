@@ -1,0 +1,35 @@
+// services2: Choosing the layer
+//
+// `needs` asks for a service. `provide` answers it with a layer, which is one way of doing it:
+//     provide { std.sys.Clock.Fixed } { assert std.sys.Clock.now() == 0 }
+// Inside that block the code gets `Clock.Fixed`, a clock stuck at zero. A program's `main`
+// only writes `needs { std.sys.Clock }` and gets the computer's real clock, so the same
+// `egg_ready` runs in the kitchen and in a test that takes no time at all.
+//
+// `std.sys.Clock.Test` is a clock that stands still until you move it with
+// `std.sys.Clock.Test.advance(..)`. `now()` counts in nanoseconds.
+//
+// Your task: the test at the bottom moves a clock by hand, but nothing provides one. Provide
+// it in the test, and keep the asserts.
+
+namespace services2
+
+// Whole seconds since `started`, which is an earlier reading of the clock.
+fn boiled_seconds(started: u64) -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.now() - started) / 1_000_000_000
+}
+
+fn egg_ready(started: u64) -> bool needs { std.sys.Clock } {
+    boiled_seconds(started) >= 360
+}
+
+// --- Your test ---
+
+test "a hard egg takes six minutes" {
+    let started = std.sys.Clock.now()
+    assert !egg_ready(started)
+    std.sys.Clock.Test.advance(std.time.seconds(359))
+    assert !egg_ready(started)
+    std.sys.Clock.Test.advance(std.time.seconds(1))
+    assert egg_ready(started)
+}

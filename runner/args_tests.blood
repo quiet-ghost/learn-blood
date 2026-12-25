@@ -1,0 +1,67 @@
+namespace learn.args
+
+priv fn refusal(words: Vec<str>) -> str {
+    try {
+        let _ = parse(words)?
+        ""
+    } catch {
+        Usage { text } => text.clone(),
+    }
+}
+
+test "no words means watch mode" {
+    assert parse([])? == Action.Watch { manual: false, edit_cmd: .None }
+}
+
+test "watch mode takes its options in either form" {
+    assert parse(["--manual-run", "--edit-cmd", "code -r"])?
+        == Action.Watch { manual: true, edit_cmd: .Some("code -r") }
+    assert parse(["--edit-cmd=vim"])? == Action.Watch { manual: false, edit_cmd: .Some("vim") }
+}
+
+test "commands take their names" {
+    assert parse(["run"])? == Action.Run(.None)
+    assert parse(["run", "loops1"])? == Action.Run(.Some("loops1"))
+    assert parse(["hint", "loops1"])? == Action.Hint(.Some("loops1"))
+    assert parse(["lesson"])? == Action.Lesson(.None)
+    assert parse(["lesson", "loops1"])? == Action.Lesson(.Some("loops1"))
+    assert parse(["reset", "loops1"])? == Action.Reset("loops1")
+    assert parse(["check-all"])? == Action.CheckAll
+    assert parse(["list"])? == Action.List
+}
+
+test "verify takes several names and clean" {
+    assert parse(["verify", "a", "b", "--clean"])? == Action.Verify { names: ["a", "b"], clean: true }
+    assert parse(["verify"])? == Action.Verify { names: [], clean: false }
+}
+
+test "help and version win over the rest" {
+    assert parse(["run", "-h"])? == Action.Help
+    assert parse(["--version"])? == Action.Version
+}
+
+test "mistakes are refused with a reason" {
+    assert refusal(["reset"]).contains("needs an exercise name")
+    assert refusal(["run", "a", "b"]).contains("at most")
+    assert refusal(["list", "a"]).contains("takes no names")
+    assert refusal(["--edit-cmd"]).contains("needs a command")
+    assert refusal(["run", "--manual-run"]).contains("watch mode")
+    assert refusal(["run", "--clean"]).contains("verify")
+}
+
+test "near misses get a suggestion" {
+    assert refusal(["hnit"]).contains("Did you mean `hint`?")
+    assert refusal(["--manual-rn"]).contains("Did you mean `--manual-run`?")
+    assert !refusal(["banana"]).contains("Did you mean")
+}
+
+test "the nearest candidate wins" {
+    assert nearest("loop1", ["loops2", "loops1"]) == .Some("loops1")
+    assert nearest("zzz", ["loops1"]) == .None
+}
+
+test "help lists maintainer commands last" {
+    let text = help()
+    assert text.find("check-all")? < text.find("verify")?
+    assert text.contains("$$EDITOR")
+}

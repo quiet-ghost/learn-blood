@@ -1,0 +1,11 @@
+{
+  "title": "Quiz: ownership",
+  "guide": "ownership",
+  "exercises": [
+    {
+      "name": "quiz2",
+      "concept": "structs to ownership",
+      "fails": "compile:typed_hole"
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+// performance3: Arithmetic that is meant to wrap
+//
+// `+`, `-` and `*` trap with `integer_overflow` when a result does not fit its type, in every
+// build, so a total that grew too big is never passed on as a small one. A hash is a different
+// kind of sum: it multiplies until the bits are well mixed, and whatever no longer fits at the
+// top is meant to be thrown away.
+//
+// `@overflow(wrap)` on the line above a function lets its `+`, `-` and `*` wrap around:
+//     @overflow(wrap)
+//     fn scramble(n: u32) -> u32 { n * 2654435761 }
+// It changes that one function, so arithmetic everywhere else still traps. It says once, for
+// the whole function, what a `wrapping_..` method says for a single step.
+//
+// Your task: a library files each card in one of several drawers, chosen by a hash of the
+// name on it. `fingerprint` is the well-known FNV-1a hash, copied correctly, but it cannot
+// finish. Let it.
+
+namespace performance3
+
+// FNV-1a relies on the multiplication dropping the bits that do not fit.
+@overflow(wrap)
+fn fingerprint(name: [u8]) -> u64 {
+    let hash: u64 = 14695981039346656037
+    for byte in name {
+        hash ^= byte.to_u64()
+        hash *= 1099511628211
+    }
+    hash
+}
+
+fn drawer(name: [u8], drawers: u64) -> u64 {
+    fingerprint(name) % drawers
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the published FNV-1a values" {
+    assert fingerprint(b"") == 14695981039346656037
+    assert fingerprint(b"a") == 12638187200555641996
+    assert fingerprint(b"foobar") == 9625390261332436968
+}
+
+test "each name has its drawer" {
+    assert drawer(b"Ada", 8) == 3
+    assert drawer(b"Femi", 8) == 6
+    assert drawer(b"Noor", 5) == 3
+}

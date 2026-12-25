@@ -1,0 +1,29 @@
+// variables3: Saying the type
+//
+// A name's type can be written after it: `let age: u8 = 30`. Often there is no need, because a
+// number in the code takes its type from what it meets: a parameter, a return type or another
+// typed value. Blood has several whole-number types, and the type decides how large a value
+// may grow: a `u8` stops at 255. Blood will not choose that limit for you, so a number that
+// meets nothing with a type is refused with `untyped_literal`. The message calls the type it
+// could not work out a "type variable", shown as `?0`. That is not a typed hole.
+//
+// In `"$wing-$room"`, each `$name` is replaced by that value. Text takes a number of any type,
+// so it does not tell Blood which one you meant.
+//
+// Your task: get the door signs printing. Room 7 on floor 3 is number 307.
+
+namespace variables3
+
+fn door_sign(wing: str) -> str {
+    let floor = 3
+    let room = floor * 100 + 7
+    "$wing-$room"
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the sign shows the wing and the room" {
+    assert door_sign("A") == "A-307"
+    assert door_sign("North") == "North-307"
+    assert door_sign("") == "-307"
+}

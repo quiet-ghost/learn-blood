@@ -1,0 +1,47 @@
+// structs2: Methods and constructors
+//
+// A function named `Type.name` belongs to that type. When its first parameter is a value of
+// the type, call it with a dot after the value. Otherwise call it on the type's name, which is
+// how constructors are written. What a type can do is then found under its name:
+//     fn Square.area(square: Square) -> u64 { square.side * square.side }
+//     fn Square.unit() -> Square { Square { side: 1 } }
+//
+//     let tile = Square.unit()
+//     tile.area()
+//
+// Your task: a kitchen timer counts in seconds. Fill in its constructor from minutes, and make
+// `eggs.display()` work: it shows the minutes and seconds, as in `2:05`.
+
+namespace structs2
+
+struct Timer {
+    seconds: u64
+}
+
+fn Timer.from_minutes(minutes: u64) -> Timer {
+    ?1: Timer
+}
+
+/// The face of the timer.
+fn display(timer: Timer) -> str {
+    let minutes = timer.seconds / 60
+    let seconds = timer.seconds % 60
+    if seconds < 10 { "$minutes:0$seconds" } else { "$minutes:$seconds" }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a timer set in minutes" {
+    let eggs = Timer.from_minutes(6)
+    assert eggs.seconds == 360
+    assert eggs.display() == "6:00"
+    let off = Timer.from_minutes(0)
+    assert off.display() == "0:00"
+}
+
+test "seconds always take two digits" {
+    let tea = Timer { seconds: 125 }
+    assert tea.display() == "2:05"
+    let nearly = Timer { seconds: 59 }
+    assert nearly.display() == "0:59"
+}

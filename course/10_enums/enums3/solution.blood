@@ -1,0 +1,57 @@
+// enums3: `is`, `|` and guards
+//
+// `value is .Variant` is true when the value is that variant, and `|` means "or":
+//     light is .Red | .Amber
+// A `match` arm can list variants the same way, and can add a condition with `if`, called a
+// guard. So cases that are treated alike are written once. `_` matches whatever is left:
+//     match light {
+//         .Red | .Amber => 30,
+//         .Green if cars > 5 => 45,
+//         _ => 20,
+//     }
+// Arms are tried from the top, and the first one that matches wins.
+//
+// Your task: a swimming pool sells tickets. Under-fives swim free every day. Everyone else
+// pays 8 at the weekend, 3 on Wednesday and 5 on other days. Fill the hole too.
+
+namespace enums3
+
+@derive(Copy)
+enum Day {
+    Mon, Tue, Wed, Thu, Fri, Sat, Sun,
+}
+
+fn is_weekend(day: Day) -> bool {
+    day is .Sat | .Sun
+}
+
+fn ticket(day: Day, age: u64) -> u64 {
+    match day {
+        // First, so that no day's price can get to a small child before it.
+        _ if age < 5 => 0,
+        .Sat | .Sun => 8,
+        .Wed => 3,
+        _ => 5,
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the weekend is Saturday and Sunday" {
+    assert is_weekend(.Sat)
+    assert is_weekend(.Sun)
+    assert !is_weekend(.Fri)
+    assert !is_weekend(.Mon)
+}
+
+test "under-fives swim free on any day" {
+    assert ticket(.Sat, 4) == 0
+    assert ticket(.Wed, 0) == 0
+    assert ticket(.Mon, 3) == 0
+}
+
+test "everyone else pays by the day" {
+    assert ticket(.Sun, 30) == 8
+    assert ticket(.Wed, 5) == 3
+    assert ticket(.Thu, 70) == 5
+}

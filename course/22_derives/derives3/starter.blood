@@ -1,0 +1,50 @@
+// derives3: Arguments from a struct
+//
+// Reading arguments by hand takes code for every option and every mistake a user can make.
+// `@derive(cli.Command)` does it from a struct. Each field becomes an option named after it,
+// or what `@cli.Command(..)` above it says:
+//     @cli.Command(positional: true)       given by place, without a `--name`
+//     @cli.Command(short: "n")             also accept `-n`
+//     @cli.Command(default: "3")           the value when it is left out, written as text
+// A `bool` field is a switch: `false` unless its name is given. `cli.parse<T>(args)` reads the
+// arguments, and fails with `cli.Usage` when they don't fit.
+//
+// Your task: a label printer is run as `label [-c COPIES] [--large] TEXT`, for one copy unless
+// told otherwise. Finish `Args` so that the tests' command lines are understood.
+
+namespace derives3
+
+@derive(cli.Command)
+struct Args {
+    text: str
+    copies: u64
+    large: bool
+}
+
+/// What the printer is about to do, or why it turned the command line away.
+fn plan(words: Vec<str>) -> str {
+    try {
+        let args = cli.parse<Args>(words)?
+        let size = if args.large { "large" } else { "small" }
+        "${args.copies} x ${args.text} ($size)"
+    } catch {
+        cli.Usage { message, .. } => message.clone()
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "just the text" {
+    assert plan(["Flour"]) == "1 x Flour (small)"
+}
+
+test "copies and size" {
+    assert plan(["-c", "4", "Salt"]) == "4 x Salt (small)"
+    assert plan(["--large", "Rice", "--copies", "2"]) == "2 x Rice (large)"
+}
+
+test "bad command lines" {
+    assert plan([]).starts_with("error:")
+    assert plan(["-c", "many", "Oats"]).starts_with("error:")
+    assert plan(["Oats", "Bran"]).starts_with("error:")
+}

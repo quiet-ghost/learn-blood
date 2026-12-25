@@ -1,0 +1,13 @@
+namespace learn.ui
+
+test "markdown marks give way to ink only when there is colour" {
+    let text = "use `x` and **y**"
+    let shown = prose(text, .Plain, vivid())
+    assert shown.text() == "use x and y"
+    assert inked(shown, .Code) == ["x"]
+    assert inked(shown, .Bold) == ["y"]
+    assert prose(text, .Plain, mono()).text() == text
+    assert prose("`` `a` ``", .Plain, vivid()).text() == "`a`"
+    assert prose("a ` b ** c", .Plain, vivid()).text() == "a ` b ** c"
+    assert inked(prose("**a `b`**", .Plain, vivid()), .Code) == ["b"]
+}

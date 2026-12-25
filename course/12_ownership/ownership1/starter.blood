@@ -1,0 +1,38 @@
+// ownership1: Borrowing
+//
+// Every value has one owner, which frees its memory, so nothing leaks or is freed twice and no
+// garbage collector is needed. A plain parameter only lends: the caller stays the owner.
+//     fn shout(word: str) -> str { "$word!" }
+// A borrowed value cannot be given away, for instance by storing it in a struct that the
+// function returns. Two owners would free the same memory twice, so Blood refuses the move:
+// `moved_read_param`. A function that must keep what it was lent makes its own copy first,
+// with `word.clone()`.
+//
+// Your task: a library makes a card for each new member. `new_card` must put the name on the
+// card and leave the caller's name where it is.
+
+namespace ownership1
+
+struct Card {
+    holder: str,
+    loans: u64,
+}
+
+fn new_card(name: str) -> Card {
+    Card { holder: name, loans: 0 }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the card carries the name, and the caller keeps it" {
+    let name = "Ada"
+    let card = new_card(name)
+    assert card.holder == "Ada"
+    assert card.loans == 0
+    assert name == "Ada"
+}
+
+test "each card gets its own name" {
+    assert new_card("Bartholomew Fitzgerald-Okonkwo").holder == "Bartholomew Fitzgerald-Okonkwo"
+    assert new_card("").holder == ""
+}

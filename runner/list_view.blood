@@ -1,0 +1,181 @@
+// Turning the state of the exercise list into a screen.
+namespace learn.list
+
+// The rows of one frame, and how many list rows it holds, which is what a page moves by.
+priv struct Drawn { lines: Vec<str>, height: u64 }
+
+// Draws the list as `state` stands, scrolling it to the selection.
+priv fn list_screen(
+    c: learn.course.Course,
+    p: learn.progress.Progress,
+    style: learn.style.Style,
+    mut state: ListState,
+    size: learn.term.Size,
+) -> Drawn {
+    let shown = matching(done_flags(c, p), state.filter)
+    state.at = std.num.min(state.at, shown.len().saturating_sub(1))
+    let f = learn.ui.frame_for(size.cols, size.rows)
+    let asked: Option<str> = if state.confirming && state.at < shown.len() {
+        .Some(c.exercises[shown[state.at]].name.clone())
+    } else {
+        .None
+    }
+    let foot = footer(state.notice, asked.is_some(), f, style)
+    let space = learn.reader.room(f.rows - f.top, foot.len())
+    let body: Vec<learn.ui.Line> = []
+    if asked is .Some(name) {
+        for row in question(name, space.body, f, style) { body.push(row.clone()) }
+    }
+    let height = std.num.max(space.body.saturating_sub(body.len()), 1)
+
+    let rows = layout(topics_of(c), shown)
+    state.top = follow(rows, state.at, state.top, height)
+    let current: u64 = c.index_of(p.current) ?? 0
+    let names = name_width(c)
+    for i in state.top..std.num.min(state.top + height, rows.len()) {
+        let row: learn.ui.Line = match rows[i] {
+            .Gap => learn.ui.Line.new(),
+            .Heading(topic) => topic_line(c, p, style, topic, current, f.width),
+            .Item(at) => if i == state.top && at != state.at {
+                // Its topic's title is out of view, so the title takes this row.
+                topic_line(c, p, style, c.exercises[shown[at]].topic, current, f.width)
+            } else {
+                item_line(c, p, style, shown[at], at == state.at, current, names, f.width)
+            },
+        }
+        body.push(row)
+    }
+    if shown.is_empty() {
+        let none = learn.ui.Line.of("Nothing matches this filter. Press f.", .Plain)
+        for row in learn.ui.wrap_line(none, f.width, 0) { body.push(row.clone()) }
+    }
+
+    let done = p.done_count(c)
+    let total = c.exercises.len()
+    let right = learn.ui.Line.of("$done", .Plain)
+    right.push(" of $total", .Faint)
+    let head = learn.reader.head_rows(crumb(state.filter), right, done, total, space, f, style)
+    Drawn { lines: learn.ui.page(head, body, foot, f, style), height }
+}
+
+priv fn crumb(filter: Filter) -> learn.ui.Crumb {
+    let label = filter.label()
+    let full = learn.ui.Line.of("Exercises", .Bold)
+    full.push("  showing $label", .Faint)
+    let short = learn.ui.Line.of("Exercises", .Bold)
+    short.push(" $label", .Faint)
+    learn.ui.Crumb { full, short }
+}
+
+priv fn hint(key: str, label: str) -> learn.ui.Hint {
+    learn.ui.Hint { key: key.clone(), label: label.clone() }
+}
+
+// The notice, if any, sits directly above the keys.
+priv fn footer(notice: str, confirming: bool, f: learn.ui.Frame, style: learn.style.Style) -> Vec<learn.ui.Line> {
+    let out: Vec<learn.ui.Line> = []
+    if !notice.is_empty() {
+        for row in learn.ui.wrap_line(learn.ui.Line.of(notice, .Tone(.Wait)), f.width, 0) { out.push(row.clone()) }
+    }
+    let keys: Vec<learn.ui.Hint> = []
+    if confirming {
+        keys.push(hint("y", "reset"))
+        keys.push(hint("any other key", "keep my work"))
+    } else {
+        // The arrows are often drawn wider than their cells, so they get a space of their own.
+        keys.push(hint(if style.unicode { "↑↓ " } else { "up/down" }, "move"))
+        keys.push(hint("enter", "go"))
+        keys.push(hint("x", "reset"))
+        keys.push(hint("f", "filter"))
+        keys.push(hint("g/G", "ends"))
+        keys.push(hint("q", "back"))
+    }
+    let groups: Vec<Vec<learn.ui.Hint>> = []
+    groups.push(keys)
+    for row in learn.ui.key_hints(groups, f.width, style) { out.push(row.clone()) }
+    out
+}
+
+// The reset question: a card, or one sentence where the card wouldn't fit whole above an exercise.
+priv fn question(name: str, space: u64, f: learn.ui.Frame, style: learn.style.Style) -> Vec<learn.ui.Line> {
+    let out: Vec<learn.ui.Line> = []
+    let card = learn.ui.reset_card(name, f.width, style)
+    if card.len() + 2 <= space {
+        for row in card { out.push(row.clone()) }
+        out.push(learn.ui.Line.new())
+    } else {
+        let text = learn.ui.Line.of("Reset $name? Your changes to its files will be lost. (y/n)", .Tone(.Bad))
+        for row in learn.ui.wrap_line(text, f.width, 0) { out.push(row.clone()) }
+    }
+    out
+}
+
+priv fn topic_line(
+    c: learn.course.Course,
+    p: learn.progress.Progress,
+    style: learn.style.Style,
+    topic: u64,
+    current: u64,
+    width: u64,
+) -> learn.ui.Line {
+    let counts = learn.ui.topic_done(c, p, topic)
+    let solved = counts.0
+    let all = counts.1
+    let count = "  $solved/$all"
+    let line = learn.ui.Line.of(c.topics[topic].title, .Bold)
+    let pips = learn.ui.topic_pips(c, p, topic, .Some(current), style)
+    // Too narrow for both: the count says what the pips say.
+    if line.width() + 2 + pips.width() + learn.style.text_width(count) <= width {
+        line.push("  ", .Plain)
+        line.join(pips)
+    }
+    line.push(count, .Faint)
+    learn.ui.clip_line(line, width, style)
+}
+
+// What stands before a name. Without UTF-8 every mark takes two columns, so names line up.
+priv fn mark_of(done: bool, here: bool, style: learn.style.Style) -> learn.ui.Span {
+    if done {
+        learn.ui.Span { text: if style.unicode { "✓" } else { "ok" }, ink: .Tone(.Good) }
+    } else if here {
+        learn.ui.Span { text: if style.unicode { "◆" } else { "* " }, ink: .Bold }
+    } else {
+        learn.ui.Span { text: if style.unicode { "○" } else { ". " }, ink: .Faint }
+    }
+}
+
+priv fn item_line(
+    c: learn.course.Course,
+    p: learn.progress.Progress,
+    style: learn.style.Style,
+    index: u64,
+    selected: bool,
+    current: u64,
+    names: u64,
+    width: u64,
+) -> learn.ui.Line {
+    let done = p.is_done(c.exercises[index].name)
+    let here = index == current
+    let line = learn.ui.Line.new()
+    if selected {
+        line.push(if style.unicode { "▌" } else { ">" }, .Accent)
+        line.push(" ", .Plain)
+    } else {
+        line.push("  ", .Plain)
+    }
+    let mark = mark_of(done, here, style)
+    line.push(mark.text, mark.ink)
+    line.push("  ", .Plain)
+    let name_ink: learn.ui.Ink = if selected { .Bold } else if done { .Faint } else { .Plain }
+    line.push(learn.style.pad(c.exercises[index].name, names), name_ink)
+    line.push("  ", .Plain)
+    let tail: str = if here { "  you are here" } else { "" }
+    // The concept gives way first, so that "you are here" stays.
+    let left = width.saturating_sub(line.width() + learn.style.text_width(tail))
+    if left >= 4 {
+        let concept_ink: learn.ui.Ink = if selected { .Plain } else { .Faint }
+        line.join(learn.ui.clip_line(learn.ui.Line.of(c.exercises[index].concept, concept_ink), left, style))
+    }
+    if here { line.push(tail, .Faint) }
+    learn.ui.clip_line(line, width, style)
+}

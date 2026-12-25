@@ -1,0 +1,149 @@
+// The interactive exercise list, and its plain form for pipes.
+namespace learn.list
+
+priv const KEY_WAIT_NS: u64 = 100_000_000
+
+@derive(Copy, Eq, Show)
+pub enum Left { Back, Quit }
+
+priv struct ListState {
+    filter: Filter,
+    at: u64,
+    top: u64,
+    confirming: bool,
+    notice: str,
+}
+
+pub fn run(
+    mut t: learn.term.Term,
+    c: learn.course.Course,
+    mut p: learn.progress.Progress,
+    style: learn.style.Style,
+) -> Left needs { std.sys.Host } {
+    let current: u64 = c.index_of(p.current) ?? 0
+    let state = ListState { filter: .All, at: current, top: 0, confirming: false, notice: "" }
+    while true {
+        if learn.term.quit_requested(t) { return .Quit }
+        let size = learn.term.size()
+        let drawn = list_screen(c, p, style, mut state, size)
+        let height = drawn.height
+        learn.term.draw(mut t, drawn.lines, size)
+
+        for key in learn.term.read_keys(mut t, KEY_WAIT_NS) {
+            let wanted = command(key, state.confirming)
+            if wanted is .Nothing { continue }
+            state.confirming = false
+            state.notice = ""
+            // Recomputed because an earlier key in this batch may have changed it.
+            let now = matching(done_flags(c, p), state.filter)
+            match wanted {
+                .Nothing => {},
+                .Quit => return .Quit,
+                .Back => return .Back,
+                .Go(motion) => {
+                    state.at = move_to(state.at, now.len(), motion, height)
+                },
+                .Cycle => cycle(c, p, mut state),
+                .Cancel => {
+                    state.notice = "Nothing was reset."
+                },
+                .AskReset => {
+                    state.confirming = !now.is_empty()
+                },
+                .Reset => if state.at < now.len() {
+                    let selected: u64 = now[state.at]
+                    reset_one(c, mut p, mut state, selected)
+                },
+                .Jump => if state.at < now.len() {
+                    let selected: u64 = now[state.at]
+                    if jump(c, mut p, mut state, selected) { return .Back }
+                },
+            }
+        }
+    }
+    .Back
+}
+
+priv fn done_flags(c: learn.course.Course, p: learn.progress.Progress) -> Vec<bool> {
+    let done: Vec<bool> = []
+    for i in 0..c.exercises.len() { done.push(p.is_done(c.exercises[i].name)) }
+    done
+}
+
+priv fn topics_of(c: learn.course.Course) -> Vec<u64> {
+    let topics: Vec<u64> = []
+    for i in 0..c.exercises.len() { topics.push(c.exercises[i].topic) }
+    topics
+}
+
+// The first visible row. A row above the selected one stays in view: where it is an exercise,
+// its topic's title is drawn in its place.
+priv fn follow(rows: Vec<Row>, at: u64, top: u64, height: u64) -> u64 {
+    for i in 0..rows.len() {
+        if rows[i] == Row.Item(at) {
+            let first = scroll(top, i, true, height, rows.len())
+            if first >= i { return first }
+            // Neither the blank row above a topic nor a title over only a blank row is worth
+            // starting on.
+            if rows[first] is .Gap { return first + 1 }
+            return if rows[first + 1] is .Gap { first + 2 } else { first }
+        }
+    }
+    0
+}
+
+priv fn cycle(c: learn.course.Course, p: learn.progress.Progress, mut state: ListState) {
+    let before = matching(done_flags(c, p), state.filter)
+    let selected: u64 = if state.at < before.len() { before[state.at] } else { 0 }
+    state.filter = state.filter.following()
+    state.at = reselect(matching(done_flags(c, p), state.filter), selected)
+}
+
+priv fn jump(c: learn.course.Course, mut p: learn.progress.Progress, mut state: ListState, index: u64) -> bool needs { std.sys.Host } {
+    try {
+        p.go_to(c.exercises[index].name)?
+        true
+    } catch {
+        learn.course.Error { text } => {
+            state.notice = text.clone()
+            false
+        },
+    }
+}
+
+priv fn reset_one(c: learn.course.Course, mut p: learn.progress.Progress, mut state: ListState, index: u64) needs { std.sys.Host } {
+    let name: str = c.exercises[index].name.clone()
+    try {
+        learn.workdir.reset(c, index)?
+        p.set_done(name, false)?
+        state.notice = "The starter files of $name are back."
+    } catch {
+        learn.course.Error { text } => {
+            state.notice = text.clone()
+        },
+    }
+}
+
+priv fn name_width(c: learn.course.Course) -> u64 {
+    let width: u64 = 0
+    for i in 0..c.exercises.len() { width = std.num.max(width, learn.style.text_width(c.exercises[i].name)) }
+    width
+}
+
+pub fn table(c: learn.course.Course, p: learn.progress.Progress) -> str {
+    let width = name_width(c)
+    let current: u64 = c.index_of(p.current) ?? 0
+    let out: str = ""
+    for i in 0..c.exercises.len() {
+        let status: str = if p.is_done(c.exercises[i].name) { "done   " } else { "pending" }
+        let mark: str = if i == current { "*" } else { " " }
+        let name = learn.style.pad(c.exercises[i].name, width)
+        let title: str = c.topics[c.exercises[i].topic].title.clone()
+        let concept: str = c.exercises[i].concept.clone()
+        out.push("$mark $status  $name  $title: $concept\n")
+    }
+    let done = p.done_count(c)
+    let total = c.exercises.len()
+    out.push("$done of $total done. * is the current exercise.\n")
+    out
+}

@@ -1,0 +1,64 @@
+// traits3: Implement a standard trait
+//
+// Blood's own operators and methods work through traits, and you can write them yourself, so
+// that your type has one rule that all of them follow. `std.Ord` is what `<`, `>` and `sort`
+// use:
+//     impl std.Ord for Parcel {
+//         fn cmp(a: Parcel, b: Parcel) -> Ordering { a.size.cmp(b.size) }
+//         fn unordered(_parcel: Parcel) -> bool { false }
+//     }
+// `cmp` answers `.Less` when `a` comes first, `.Greater` when `b` does, or `.Equal`. To break
+// a tie, `first.then(second)` takes the second answer if the first is `.Equal`. `unordered` is
+// for values that compare with nothing, such as a float's NaN.
+//
+// Your task: a repair shop sorts its jobs. The most urgent comes first (the higher `urgency`),
+// and jobs that are equally urgent go by ticket number, lowest first.
+
+namespace traits3
+
+@derive(Copy)
+struct Job {
+    ticket: u64
+    urgency: u64
+}
+
+impl std.Ord for Job {
+    fn cmp(a: Job, b: Job) -> Ordering {
+        b.urgency.cmp(a.urgency).then(a.ticket.cmp(b.ticket))
+    }
+
+    fn unordered(_job: Job) -> bool { false }
+}
+
+fn tickets_in_order(move jobs: Vec<Job>) -> Vec<u64> {
+    jobs.sort()
+    jobs.map { job => job.ticket }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "urgent jobs come first" {
+    let jobs: Vec<Job> = [
+        Job { ticket: 1, urgency: 1 },
+        Job { ticket: 2, urgency: 3 },
+        Job { ticket: 3, urgency: 2 },
+    ]
+    assert tickets_in_order(move jobs) == [2, 3, 1]
+}
+
+test "equal urgency goes by ticket" {
+    let jobs: Vec<Job> = [
+        Job { ticket: 9, urgency: 2 },
+        Job { ticket: 4, urgency: 2 },
+        Job { ticket: 7, urgency: 5 },
+        Job { ticket: 5, urgency: 2 },
+    ]
+    assert tickets_in_order(move jobs) == [7, 4, 5, 9]
+}
+
+test "the comparison works on its own" {
+    let now = Job { ticket: 8, urgency: 9 }
+    let later = Job { ticket: 2, urgency: 1 }
+    assert now < later
+    assert later > now
+}

@@ -1,0 +1,41 @@
+// vecs4: Slices
+//
+// `[u64]` is a slice: a view of numbers lying side by side, whoever owns them. A function that
+// only reads is best given a slice, since it then takes a whole Vec or just part of one.
+//     fn evens(numbers: [u64]) -> u64
+//     evens(scores)          // the whole Vec
+//     evens(scores[1..3])    // positions 1 and 2
+// `scores[2..]` runs from position 2 to the end, and `scores[..3]` is the first three. A slice
+// copies nothing.
+//
+// Your task: a runner's first lap is a warm-up and does not count. Let `total` add up any run
+// of laps, so that `race_time` can leave the first one out.
+
+namespace vecs4
+
+fn total(laps: [u64]) -> u64 {
+    let sum: u64 = 0
+    for lap in laps {
+        sum += lap
+    }
+    sum
+}
+
+fn race_time(laps: Vec<u64>) -> u64 {
+    total(laps[1..])
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the total of all laps, or of some" {
+    let laps: Vec<u64> = [90, 62, 60, 61]
+    assert total(laps) == 273
+    assert total(laps[..2]) == 152
+    assert total(laps[2..]) == 121
+}
+
+test "the warm-up does not count" {
+    assert race_time([90, 62, 60, 61]) == 183
+    assert race_time([75, 58]) == 58
+    assert race_time([80]) == 0
+}

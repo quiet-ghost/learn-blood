@@ -1,0 +1,32 @@
+// loops1: Counting with `for`
+//
+// `for` runs a block once for each number of a range, with no counter to update by hand.
+// `for i in 0..4` runs it with i = 0, 1, 2 and 3: the end of the range is left out.
+// `0..=4` includes the end, so i also takes the value 4. Mixing the two up is the classic
+// "off by one" mistake, which Blood can't catch for you.
+//     let total = 0
+//     for i in 0..4 {
+//         total += i
+//     }
+//
+// Your task: a child puts 1 coin in a jar on the first day, 2 on the second, 3 on the third
+// and so on. `saved(days)` should return the coins in the jar after that many days.
+
+namespace loops1
+
+fn saved(days: u64) -> u64 {
+    let jar = 0
+    for day in 1..=days {
+        jar += day
+    }
+    jar
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "coins in the jar" {
+    assert saved(4) == 10
+    assert saved(1) == 1
+    assert saved(30) == 465
+    assert saved(0) == 0
+}

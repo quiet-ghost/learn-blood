@@ -1,0 +1,66 @@
+namespace learn.outcome
+
+priv fn observed(detail: str, stderr: str) -> Observation {
+    Observation { stop: "Failed", detail: detail.clone(), stdout: "", stderr: stderr.clone(), seed: .None }
+}
+
+priv fn told(detail: str, context: Context) -> str {
+    failure_of("test \"a\"", observed(detail, ""), context).text.clone()
+}
+
+test "an assert that failed in the VM reads like any other" {
+    let context = context_for("s", "")
+    let want = "test \"a\" failed: an assert was false.\n  values: \"north\" != \"south\""
+    assert told("assertion_failed: \"north\" != \"south\"", context) == want
+}
+
+test "a deadlock is said in plain words" {
+    let failure = failure_of("test \"a\"", observed("deadlock: deadlock: fiber 0 (sym:d57e) parked on cell 210 in std.rt.park_u32;", ""), context_for("s", ""))
+    assert failure.kind == .Test
+    assert failure.text == "test \"a\" failed: deadlock\nEvery task is waiting and none can wake another."
+}
+
+test "values over several lines go under their label" {
+    let detail = "blood failure: assert failed in s:s.a (s.blood:1)\n\"Alan\n\" != \"Ada\"\n"
+    let text = told(detail, context_for("s", ""))
+    assert text.ends_with("s.blood:1\n  values:\n    \"Alan\n    \" != \"Ada\"")
+}
+
+test "a sentence from fail_msg is not called values" {
+    let detail = "blood failure: assert failed in s:s.a (s.blood:1)\ndoors open\n"
+    let text = told(detail, context_for("s", "std.test.fail_msg(why)\n"))
+    assert text.ends_with("\n  message: doors open")
+}
+
+test "a position outside the exercise is left out" {
+    let detail = "blood failure: assert failed in s:s.a (.blood/pkgs/7f12/assert.blood:55)\n1 != 2\n"
+    assert told(detail, context_for("s", "")) == "test \"a\" failed: an assert was false.\n  values: 1 != 2"
+}
+
+test "a broken property shows the trial and the input" {
+    let head = "blood failure: assert failed in s:s.a (assert.blood:55)\nexpected proved or sampled, got violated property property custom:falsified: property: property failed at trial 1 of 200"
+    let tail = "; seed 5; replay bt1_8 (trial_seed 7, campaign_seed 5)\n  replay token: bt1_8\n"
+    let context = context_for("s", "")
+    let title = "test \"a\" failed: the property failed at trial 1 of 200"
+    let traced = "$head: draws [3, 0] (2 draws, 4 shrink replays); trace: xs=[0, 1, 0]$tail"
+    assert told(traced, context) == "$title\n  trace: xs=[0, 1, 0]"
+    let bare = "$head (3 rejected): draws [0, 0, 0] (3 draws, 46 shrink replays)$tail"
+    assert told(bare, context) == "$title\n  draws: [0, 0, 0]"
+}
+
+test "a trap without a position names the learner's function" {
+    let detail = "blood trap: heap_budget_exceeded in <std.rt>\nbacktrace:\n  #0 __blood_rt_trap (0x55b0788b9d31)\n  #1 std.rt.buf_resize_aligned (0x55b0788f037c)\n  #4 budget1_budget1.build (0x55b0788bd3ba)\n  #5 budget1_budget1.guarded (0x55b0788bd4a1)\n"
+    let want = "test \"a\" stopped with a runtime trap.\nheap_budget_exceeded: more heap allocations than `max_heap_allocs` allows\n  in: budget1.build"
+    assert told(detail, context_for("budget1", "")) == want
+}
+
+test "the blame goes under the trap, not into the program's output" {
+    let trap = "blood trap: requires_violation in s:s.sell at s.blood:2\n"
+    let seen = observed(trap, "blood blame: caller s:s.door_sign#0d0e12322299 (expr 1)\n$trap")
+    let context = context_for("s", "")
+    let failure = failure_of("test \"a\"", seen, context)
+    assert failure.text.ends_with("s.blood:2\n  blamed: the caller, `door_sign`")
+    assert program_output("test \"a\"", seen, context) == ""
+    let callee = blame_line("blood blame: callee s:s.sell (expr 0)", context)
+    assert callee == .Some("  blamed: the function itself, `sell`")
+}

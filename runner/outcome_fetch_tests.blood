@@ -1,0 +1,53 @@
+namespace learn.outcome
+
+priv const LOCKED: str = "package.lock: official dependency verify path cannot be verified against repository workspace.blood; run blood pkg fetch"
+
+priv fn locked_run() -> Ran {
+    let json = r#"{"route":"query-v2","choices":[],"refusals":[{"name":"request","why":"package.lock: official dependency verify path cannot be verified against repository workspace.blood; run blood pkg fetch"}],"exit_code":2}"#
+    Ran { stdout: "$json\n", stderr: "", status: .Some(2) }
+}
+
+test "a package that is not downloaded yet is asked for, in any shape of report" {
+    assert wants_fetch(locked_run()) == .Some(LOCKED.clone())
+    let checked = Ran { stdout: "{\"ok\":false,\"diagnostics\":[\"$LOCKED\"]}\n", stderr: "", status: .Some(1) }
+    assert wants_fetch(checked) == .Some(LOCKED.clone())
+    let error = Ran { stdout: "{\"ok\":false,\"error\":\"e\",\"message\":\"$LOCKED\"}\n", stderr: "", status: .Some(2) }
+    assert wants_fetch(error) == .Some(LOCKED.clone())
+}
+
+test "other runs ask for no download" {
+    let refused = r#"{"choices":[],"refusals":[{"name":"s.a","why":"[check] rejected type_mismatch: x"}],"exit_code":2}"#
+    assert wants_fetch(Ran { stdout: refused, stderr: "", status: .Some(2) }) is .None
+    let printed = r#"{"choices":[{"name":"s.a","observation":{"stop":"Complete","stdout":"run blood pkg fetch"}}],"refusals":[],"exit_code":0}"#
+    assert wants_fetch(Ran { stdout: printed, stderr: "", status: .Some(0) }) is .None
+}
+
+test "a refusal that is no diagnostic has no code" {
+    let seen = from_blood(locked_run(), context_for("s", ""))
+    assert seen.kind == .ToolFailed
+    assert seen.code == ""
+    assert seen.key == ""
+    assert seen.text == LOCKED
+}
+
+test "a diagnostic beside such a refusal still names the outcome" {
+    let json = r#"{"choices":[],"refusals":[{"why":"package.lock: no good"},{"why":"[check] rejected type_mismatch: x"}],"exit_code":2}"#
+    let seen = read_json(json, 2, context_for("s", ""))
+    assert seen.kind == .Compile
+    assert seen.code == "type_mismatch"
+    assert seen.text.contains("package.lock: no good")
+}
+
+test "a failed download names the package, what Blood said and the way on" {
+    let fetch = Ran { stdout: "", stderr: "could not resolve host\n", status: .Some(1) }
+    let seen = fetch_failed(LOCKED, fetch, context_for("s", ""))
+    assert seen.kind == .NotFetched
+    assert seen.code == ""
+    assert seen.text == "This exercise uses Blood's `verify` package, which has to be downloaded once. Blood could not fetch it:\n\ncould not resolve host\n\nCheck your network connection, then press r (or run ./learn-blood run) again."
+}
+
+test "a run refused again after the download says what it was told" {
+    let seen = fetch_failed(LOCKED, locked_run(), context_for("s", ""))
+    assert seen.text.contains("Blood could not fetch it:\n\n$LOCKED\n\n")
+    assert !seen.text.contains("query-v2")
+}

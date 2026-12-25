@@ -1,0 +1,31 @@
+{
+  "title": "Vectors",
+  "guide": "std",
+  "exercises": [
+    {
+      "name": "vecs1",
+      "concept": "building and indexing",
+      "fails": "compile:typed_hole"
+    },
+    {
+      "name": "vecs2",
+      "concept": "traps and get_view",
+      "fails": "trap:bounds_check"
+    },
+    {
+      "name": "vecs3",
+      "concept": "for and for mut",
+      "fails": "compile:cannot_mutate_immutable_borrow"
+    },
+    {
+      "name": "vecs4",
+      "concept": "slices as parameters",
+      "fails": "compile:type_mismatch"
+    },
+    {
+      "name": "vecs5",
+      "concept": "comprehensions",
+      "fails": "compile:typed_hole"
+    }
+  ]
+}

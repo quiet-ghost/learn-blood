@@ -1,0 +1,150 @@
+// capstone2: A to-do list that is saved
+//
+// The list lives in a file as JSON, so it is still there the next time the program runs:
+//     {"tasks":[{"id":1,"title":"water the plants","done":false}]}
+// The structs match that shape, and `@derive(std.Json)` turns them into text and back.
+// The functions reach files through the `std.sys.Fs` service. The tests provide
+// `std.sys.MemFs`, which keeps the files in memory, so nothing is written to your disk.
+//
+// `add` and `open_titles` are written for you. Both depend on what you are about to write.
+// `add` saves over the file what `load` gave it, so a damaged file that was taken for an
+// empty list would be wiped. Only a missing file may count as empty.
+//
+// Your task: write the three functions marked TODO: `load`, `save` and `finish`. Each test is
+// named after the TODO it checks.
+
+namespace capstone2
+
+@derive(std.Json)
+struct Task {
+    id: u64
+    title: str
+    done: bool
+}
+
+@derive(std.Json)
+struct Board {
+    tasks: Vec<Task>
+}
+
+@derive(Copy, Eq, Show)
+struct NoSuchTask {
+    id: u64
+}
+
+fn load(path: str) -> Board
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad }
+{
+    if !std.sys.Fs.exists(path)? { return Board { tasks: [] } }
+    let text = std.sys.Fs.read_text(path)?
+    std.json.decode<Board>(text)?
+}
+
+fn save(path: str, board: Board) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(path, std.json.encode(board))?
+}
+
+fn finish(mut board: Board, id: u64) fails { NoSuchTask } {
+    for task in mut board.tasks {
+        if task.id == id {
+            task.done = true
+            return
+        }
+    }
+    fail NoSuchTask { id }
+}
+
+/// Puts a new task at the end of the file's list and returns its id.
+fn add(path: str, title: str) -> u64
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad }
+{
+    let board = load(path)?
+    let id: u64 = 1
+    for task in board.tasks {
+        if task.id >= id { id = task.id + 1 }
+    }
+    board.tasks.push(Task { id, title: title.clone(), done: false })
+    save(path, board)?
+    id
+}
+
+/// The titles that are still to do, in the order they were added.
+fn open_titles(board: Board) -> Vec<str> {
+    let titles: Vec<str> = []
+    for task in board.tasks {
+        if !task.done { titles.push(task.title.clone()) }
+    }
+    titles
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+priv fn load_is_refused(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = load(path)?
+        false
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => true
+    }
+}
+
+priv fn missing_task(mut board: Board, wanted: u64) -> u64 {
+    try {
+        finish(mut board, wanted)?
+        0
+    } catch {
+        NoSuchTask { id } => id
+    }
+}
+
+test "TODO 1: a file that is not there is an empty list" {
+    provide { std.sys.MemFs } {
+        assert open_titles(load("todo.json")?) == []
+    }
+}
+
+test "TODO 1: a list written by hand can be read" {
+    provide { std.sys.MemFs } {
+        let sweep = r#"{"id":5,"title":"sweep","done":false}"#
+        let mop = r#"{"id":6,"title":"mop","done":true}"#
+        std.sys.write_text("todo.json", "{\"tasks\":[$sweep,$mop]}")?
+        assert open_titles(load("todo.json")?) == ["sweep"]
+        assert add("todo.json", "dust")? == 7
+    }
+}
+
+test "TODO 1: a damaged file is an error, not an empty list" {
+    provide { std.sys.MemFs } {
+        let damaged = r#"{"tasks":[{"id":5,"title":"swe"#
+        std.sys.write_text("todo.json", damaged)?
+        assert load_is_refused("todo.json")
+        assert std.sys.Fs.read_text("todo.json")? == damaged
+    }
+}
+
+test "TODO 2: added tasks are still there after loading again" {
+    provide { std.sys.MemFs } {
+        assert add("todo.json", "water the plants")? == 1
+        assert add("todo.json", "post the parcel")? == 2
+        assert open_titles(load("todo.json")?) == ["water the plants", "post the parcel"]
+    }
+}
+
+test "whole program: a finished task stays finished" {
+    provide { std.sys.MemFs } {
+        let _ = add("todo.json", "buy stamps")?
+        let _ = add("todo.json", "call the plumber")?
+        let board = load("todo.json")?
+        finish(mut board, 1)?
+        save("todo.json", board)?
+        assert open_titles(load("todo.json")?) == ["call the plumber"]
+    }
+}
+
+test "TODO 3: finishing a task that is not on the list" {
+    let board = Board { tasks: [Task { id: 1, title: "sweep", done: false }] }
+    assert missing_task(mut board, 7) == 7
+    assert open_titles(board) == ["sweep"]
+}

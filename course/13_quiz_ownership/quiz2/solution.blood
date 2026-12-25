@@ -1,0 +1,72 @@
+// quiz2: The pizza counter
+//
+// A counter has one oven. `start` puts an order in it and returns a line for the customer.
+// `serve` takes the order out, counts it, and returns the line to call out, such as
+// `Sam: 12 coins`. With an empty oven it returns `.None`. A small pizza costs 8 coins and a
+// large one 12.
+//
+// Your task: write `price`, and fix what Blood refuses. Nothing here is new. An order can only
+// be in one place at a time, so follow where it is at each step.
+
+namespace quiz2
+
+@derive(Copy, Eq, Show)
+enum Size {
+    Small,
+    Large,
+}
+
+struct Order {
+    name: str,
+    size: Size,
+}
+
+struct Oven {
+    cooking: Option<Order>,
+    served: u64,
+}
+
+fn price(size: Size) -> u64 {
+    match size {
+        .Small => 8,
+        .Large => 12,
+    }
+}
+
+fn start(mut oven: Oven, move order: Order) -> str {
+    let reply = "${order.name}, your pizza is in"
+    oven.cooking = .Some(order)
+    reply
+}
+
+fn serve(mut oven: Oven) -> Option<str> {
+    let .Some(order) = oven.cooking else { return .None }
+    let line = "${order.name}: ${price(order.size)} coins"
+    oven.cooking = .None
+    oven.served += 1
+    .Some(line)
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the two prices" {
+    assert price(.Small) == 8
+    assert price(.Large) == 12
+}
+
+test "orders go in and come out" {
+    let oven = Oven { cooking: .None, served: 0 }
+    assert start(mut oven, Order { name: "Sam", size: .Large }) == "Sam, your pizza is in"
+    assert (serve(mut oven) ?? "nothing") == "Sam: 12 coins"
+    assert oven.served == 1
+    let reply = start(mut oven, Order { name: "Priyanka Venkataraghavan", size: .Small })
+    assert reply == "Priyanka Venkataraghavan, your pizza is in"
+    assert (serve(mut oven) ?? "nothing") == "Priyanka Venkataraghavan: 8 coins"
+    assert oven.served == 2
+}
+
+test "an empty oven serves nothing" {
+    let oven = Oven { cooking: .None, served: 0 }
+    assert serve(mut oven) is .None
+    assert oven.served == 0
+}

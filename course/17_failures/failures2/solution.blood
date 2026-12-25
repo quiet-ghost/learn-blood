@@ -1,0 +1,44 @@
+// failures2: Passing a failure on
+//
+// A call that can fail must say what happens then, so an error is never dropped by accident
+// while the program carries on. The shortest answer is `?` after the call: if it fails, the
+// function you are in stops and fails with the same error. If not, you get the value.
+//     let millilitres = pour(3, true)?
+// The function using `?` has to list that error type in its own `fails`.
+//
+// Your task: `pay_bills` pays one bill after another from an account and returns what is left.
+// If any bill can't be paid, the whole call should fail.
+
+namespace failures2
+
+@derive(Copy, Show)
+enum BankError { Short }
+
+fn pay(balance: u64, bill: u64) -> u64 fails { BankError } {
+    if bill > balance {
+        fail BankError.Short
+    }
+    balance - bill
+}
+
+fn pay_bills(balance: u64, bills: Vec<u64>) -> u64 fails { BankError } {
+    let left = balance
+    for bill in bills {
+        left = pay(left, bill)?
+    }
+    left
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "bills that can all be paid" {
+    assert pay_bills(100, [30, 20])? == 50
+    assert pay_bills(100, [100])? == 0
+    assert pay_bills(70, [])? == 70
+}
+
+test "one bill too many fails the lot" {
+    assert (pay_bills(100, [80, 30]) ?? 999) == 999
+    assert (pay_bills(100, [200, 10]) ?? 999) == 999
+    assert (pay_bills(0, [1]) ?? 999) == 999
+}

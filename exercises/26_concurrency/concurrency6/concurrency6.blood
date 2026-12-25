@@ -1,0 +1,47 @@
+// concurrency6: Atomics
+//
+// Two tasks that add to one number at once can both read the same old value, and one of the
+// additions is lost. It happens only now and then, so it is very hard to track down. Tasks may
+// all read a value, but Blood refuses one that changes a plain variable from outside it
+// (`worker_violation`). An atomic is safe to change from several tasks, because each change
+// happens in one step:
+//     let visits = std.sync.Atomic.new(0u64)
+//     let _ = visits.fetch_add(1, std.sync.Ordering.SeqCst)     // adds 1
+//     let so_far = visits.load(std.sync.Ordering.SeqCst)        // reads it
+// The last argument says how the step is ordered against other memory. `SeqCst` is the
+// strictest choice and the one to use until you have a reason not to.
+//
+// Your task: two tasks each check a shelf of thermometers and add every reading over 100 to
+// one shared tally. Make `count_faults` work.
+
+namespace concurrency6
+
+fn count_faults(top: [u64], bottom: [u64]) -> u64 needs { std.tasks.Tasks } {
+    let faults: u64 = 0
+    scope {
+        let first = fork {
+            for reading in top {
+                if reading > 100 { faults += 1 }
+            }
+        }
+        let second = fork {
+            for reading in bottom {
+                if reading > 100 { faults += 1 }
+            }
+        }
+        first.join_ok()
+        second.join_ok()
+    }
+    faults
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "faults on both shelves are counted" {
+    provide { std.tasks.Tasks.Deterministic } {
+        assert count_faults([20, 101, 300], [150, 99]) == 3
+        assert count_faults([100, 100], [100]) == 0
+        assert count_faults([], [250, 250]) == 2
+        assert count_faults([], []) == 0
+    }
+}

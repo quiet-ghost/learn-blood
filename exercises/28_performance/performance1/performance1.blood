@@ -1,0 +1,43 @@
+// performance1: A copy you did not see
+//
+// `get` on a `Map` or a `Vec` gives you your own copy of what is stored. Copying a number
+// costs next to nothing. Copying a whole `Vec` takes new memory from the heap every time.
+// `get_view` lends you the stored value where it is, as an `Option`:
+//     if teams.get_view("red") is .Some(members) {
+//         found = members.contains("Kim")
+//     }
+//
+// A copy never changes the answer, so ordinary tests miss it, while the program gets slower
+// as the data grows. A budget can see it. Above a function, `@budget(max_heap_allocs: 0)`
+// says that it, and everything it calls, takes no memory from the heap. Breaking that ends
+// the test with the trap `heap_budget_exceeded`.
+//
+// Your task: a library keeps a queue of readers for each book. `waiting` gives the right
+// numbers but costs too much, and the test calls it through a function with a budget of
+// zero. Make it count a queue without copying it.
+
+namespace performance1
+
+/// How many readers are waiting for `title`.
+fn waiting(holds: Map<str, Vec<str>>, title: str) -> u64 {
+    let queue = holds.get(title) ?? []
+    queue.len()
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+@budget(max_heap_allocs: 0)
+priv fn waiting_on_a_budget(holds: Map<str, Vec<str>>, title: str) -> u64 {
+    waiting(holds, title)
+}
+
+test "a queue is counted without being copied" {
+    let holds = Map.new<str, Vec<str>>()
+    holds.insert("Emma", ["Ada", "Femi", "Noor"])
+    holds.insert("Persuasion", ["Sam"])
+    holds.insert("Silas Marner", [])
+    assert waiting_on_a_budget(holds, "Emma") == 3
+    assert waiting_on_a_budget(holds, "Persuasion") == 1
+    assert waiting_on_a_budget(holds, "Silas Marner") == 0
+    assert waiting_on_a_budget(holds, "Middlemarch") == 0
+}

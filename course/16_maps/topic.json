@@ -1,0 +1,21 @@
+{
+  "title": "Maps and sets",
+  "guide": "std",
+  "exercises": [
+    {
+      "name": "maps1",
+      "concept": "insert, get_view and a default",
+      "fails": "compile:type_mismatch"
+    },
+    {
+      "name": "maps2",
+      "concept": "counting with a map",
+      "fails": "test"
+    },
+    {
+      "name": "maps3",
+      "concept": "sets and walking a map",
+      "fails": "compile:typed_hole"
+    }
+  ]
+}

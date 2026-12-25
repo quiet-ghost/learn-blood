@@ -1,0 +1,1 @@
+Package { name: "ffi2", caps: [], ffi: Ffi { symbols: ["timegm"] }, toolchain: "{{toolchain}}" }

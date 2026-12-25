@@ -1,0 +1,126 @@
+// Running one check while keys still work.
+namespace learn.watch
+
+priv const KEY_WAIT_NS: u64 = 30_000_000
+priv const POLL_WAIT_NS: u64 = 20_000_000
+
+// How a check ended.
+@derive(Copy)
+priv enum End { Done, Changed, Asked(Want), Quit }
+
+priv fn check(
+    mut t: learn.term.Term,
+    c: learn.course.Course,
+    mut p: learn.progress.Progress,
+    style: learn.style.Style,
+    config: Config,
+    mut s: State,
+    move snap: learn.workdir.Snapshot,
+) -> bool needs { std.sys.Host } fails { learn.course.Error } {
+    s.checked = .Some(snap.clone())
+    s.forced = false
+    s.stale = false
+    drop_result(mut s)
+    s.failure = ""
+    draw(mut t, c, p, style, config, s)
+    let end: End = try {
+        run_job(mut t, c, p, style, config, mut s, snap)?
+    } catch {
+        learn.course.Error { text } => {
+            s.failure = text.clone()
+            // The failure takes its place, and it must not come back later.
+            s.previous = .None
+            return false
+        },
+    }
+    match end {
+        .Done => {
+            let after = learn.workdir.snapshot(c, s.index)
+            if outdated(after == snap, config.manual) {
+                s.checked = .None
+                drop_result(mut s)
+            } else {
+                s.stale = !(after == snap)
+                record_result(c, mut p, mut s)
+            }
+            false
+        },
+        .Changed => {
+            s.checked = .None
+            false
+        },
+        .Asked(wanted) => {
+            s.checked = .None
+            s.forced = true
+            act(mut t, c, mut p, style, config, mut s, wanted)?
+        },
+        .Quit => true,
+    }
+}
+
+// Runs one check while keys still work. The result, if any, lands in `s.result`.
+priv fn run_job(
+    mut t: learn.term.Term,
+    c: learn.course.Course,
+    p: learn.progress.Progress,
+    style: learn.style.Style,
+    config: Config,
+    mut s: State,
+    snap: learn.workdir.Snapshot,
+) -> End needs { std.sys.Host } fails { learn.course.Error } {
+    let job = learn.check.start(c, s.index, snap)?
+    let end: End = loop {
+        if learn.term.quit_requested(t) { break .Quit }
+        let asked = keys_while_checking(mut t, mut s)
+        if asked is .Some(early) { break early }
+        if outdated(learn.workdir.snapshot(c, s.index) == snap, config.manual) { break .Changed }
+        if learn.check.Job.poll(mut job, POLL_WAIT_NS) { break .Done }
+        s.fetching = learn.check.Job.is_fetching(job)
+        draw(mut t, c, p, style, config, s)
+    }
+    s.fetching = false
+    if end is .Done {
+        let o = learn.check.Job.finish(move job)
+        s.why = learn.explain.find(c, s.index, o)
+        s.learned = if o.kind is .Passed { c.learned(s.index) } else { .None }
+        s.result = .Some(o)
+    } else {
+        learn.check.Job.cancel(move job)
+    }
+    end
+}
+
+// Keys that only change the screen are handled here; the rest stop the check.
+priv fn keys_while_checking(mut t: learn.term.Term, mut s: State) -> Option<End> needs { std.sys.Host } {
+    let end: Option<End> = .None
+    for key in learn.term.read_keys(mut t, KEY_WAIT_NS) {
+        let wanted = want(key, s.confirming)
+        if wanted is .Nothing { continue }
+        s.notice = ""
+        if wanted is .Quit {
+            end = .Some(.Quit)
+            break
+        } else if wanted is .Next {
+            if next_block(true, true, false) is .Some(why) { s.notice = why.clone() }
+        } else if wanted is .Why {
+            s.notice = "Still checking. Press w again when it is done."
+        } else if wanted is .Hint || wanted is .AskReset || wanted is .Cancel {
+            screen_only(mut s, wanted)
+        } else {
+            end = .Some(.Asked(wanted))
+            break
+        }
+    }
+    end
+}
+
+priv fn screen_only(mut s: State, wanted: Want) {
+    if wanted is .AskReset {
+        s.confirming = true
+    } else if wanted is .Cancel {
+        s.confirming = false
+        s.notice = "Nothing was reset."
+    } else if wanted is .Hint {
+        s.show_hint = !s.show_hint
+    }
+}

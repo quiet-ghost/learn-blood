@@ -1,0 +1,194 @@
+// The reader's text: light Markdown turned into styled rows that fit a width.
+namespace learn.reader
+
+// The parts below each other, a blank row between them.
+pub fn rendered(parts: Vec<Part>, width: u64, style: learn.style.Style) -> Vec<learn.ui.Line> {
+    let out: Vec<learn.ui.Line> = []
+    for part in parts {
+        let rows: Vec<learn.ui.Line> = match part {
+            .Prose(text) => markdown(text, width, style),
+            .Entries(text) => learn.ui.labelled(text, .Wait, width, style),
+        }
+        if rows.is_empty() { continue }
+        if !out.is_empty() { out.push(learn.ui.Line.new()) }
+        for row in rows { out.push(row.clone()) }
+    }
+    out
+}
+
+// The rows made so far and the paragraph or list item still being collected.
+priv struct Sheet {
+    rows: Vec<learn.ui.Line>,
+    width: u64,
+    style: learn.style.Style,
+    open: bool,
+    // The indent and marker of a list item, "" for a paragraph.
+    lead: str,
+    lead_ink: learn.ui.Ink,
+    text: str,
+    // A blank line was seen. It becomes a row only if something follows.
+    gap: bool,
+    // The last row is indented code, which a blank line doesn't end.
+    in_code: bool,
+    // The lines of a table, drawn together once the last one is in.
+    table: Vec<str>,
+}
+
+@derive(Copy)
+priv struct Fence { indent: u64, blood: bool }
+
+priv fn markdown(text: str, width: u64, style: learn.style.Style) -> Vec<learn.ui.Line> {
+    let sheet = Sheet {
+        rows: [], width, style,
+        open: false, lead: "", lead_ink: .Plain, text: "",
+        gap: false, in_code: false, table: [],
+    }
+    let fence: Option<Fence> = .None
+    for line in text.lines() {
+        let bare: view str = line.trim_start_view()
+        let indent = line.len() - bare.len()
+        if fence is .None && indent < 4 && bare.starts_with("|") {
+            sheet.close()
+            sheet.table.push(line.clone())
+            continue
+        }
+        sheet.end_table()
+        // Four spaces mean code, except below a list item.
+        let listed = indent < 4 || (sheet.open && !sheet.lead.is_empty())
+        let item: Option<u64> = if listed { item_text(bare) } else { .None }
+        if fence is .Some(inside) {
+            if bare.starts_with("```") {
+                fence = .None
+            } else {
+                sheet.code(without_indent(line, inside.indent), inside.blood)
+            }
+        } else if bare.starts_with("```") {
+            sheet.close()
+            let info: view str = bare[3..]
+            fence = .Some(Fence { indent, blood: info.trim_view() == "blood" })
+        } else if bare.is_empty() {
+            sheet.close()
+            sheet.gap = true
+        } else if heading(line) is .Some(title) {
+            sheet.close()
+            sheet.heading(line.starts_with("# "), title)
+        } else if item is .Some(at) {
+            sheet.close()
+            sheet.item(indent, bare[0..at].clone(), bare[at..].clone())
+        } else if sheet.open && (indent < 4 || !sheet.lead.is_empty()) && !bare.starts_with("|") {
+            sheet.text.push(" ")
+            sheet.text.push(bare)
+        } else if indent >= 4 {
+            sheet.close()
+            sheet.indented(line[4..].clone())
+        } else {
+            sheet.open = true
+            sheet.lead = ""
+            sheet.lead_ink = .Plain
+            sheet.text = bare.to_owned()
+        }
+    }
+    sheet.end_table()
+    sheet.close()
+    sheet.rows.clone()
+}
+
+priv fn Sheet.add(mut sheet: Sheet, row: learn.ui.Line) {
+    if sheet.gap && !sheet.rows.is_empty() { sheet.rows.push(learn.ui.Line.new()) }
+    sheet.gap = false
+    sheet.in_code = false
+    sheet.rows.push(row.clone())
+}
+
+// `body` wrapped beside `lead`, with later rows indented to match.
+priv fn Sheet.hung(mut sheet: Sheet, lead: str, ink: learn.ui.Ink, body: learn.ui.Line) {
+    let hang = learn.style.text_width(lead)
+    let space = std.num.max(sheet.width.saturating_sub(hang), 1)
+    let first = true
+    for part in learn.ui.wrap_line(body, space, 0) {
+        let row = if first {
+            learn.ui.Line.of(lead, ink)
+        } else {
+            learn.ui.Line.of(std.text.repeat(" ", hang), .Plain)
+        }
+        row.join(part)
+        sheet.add(row)
+        first = false
+    }
+}
+
+priv fn Sheet.end_table(mut sheet: Sheet) {
+    if sheet.table.is_empty() { return }
+    for row in table_rows(sheet.table, sheet.width, sheet.style) { sheet.add(row) }
+    sheet.table.clear()
+}
+
+priv fn Sheet.close(mut sheet: Sheet) {
+    if !sheet.open { return }
+    sheet.open = false
+    let lead: str = sheet.lead.clone()
+    let ink = sheet.lead_ink
+    let body = learn.ui.prose(sheet.text, .Plain, sheet.style)
+    sheet.hung(lead, ink, body)
+}
+
+priv fn Sheet.heading(mut sheet: Sheet, first_level: bool, title: str) {
+    // Two spaces: many fonts draw the mark wider than its cell.
+    let mark: str = if !first_level { "" } else if sheet.style.unicode { "◆  " } else { "*  " }
+    let body = learn.ui.prose(title, .Bold, sheet.style)
+    sheet.hung(mark, .Accent, body)
+}
+
+// Starts a list item: `marker` is what the text began with, such as "- " or "2. ".
+priv fn Sheet.item(mut sheet: Sheet, indent: u64, marker: str, text: str) {
+    let bullet = marker == "- " || marker == "* "
+    let shown: str = if !bullet { marker.clone() } else if sheet.style.unicode { "• " } else { "- " }
+    let lead: str = std.text.repeat(" ", indent)
+    lead.push(shown)
+    sheet.open = true
+    sheet.lead = lead
+    sheet.lead_ink = if bullet { .Faint } else { .Plain }
+    sheet.text = text.clone()
+}
+
+// Code behind a bar, cut at the column so that it keeps its layout.
+priv fn Sheet.code(mut sheet: Sheet, line: str, blood: bool) {
+    let bar: str = if sheet.style.unicode { "▏" } else { "|" }
+    let text = learn.style.clean(line)
+    if text.is_empty() {
+        sheet.add(learn.ui.Line.of(bar, .Faint))
+        return
+    }
+    let body = if blood { learn.ui.highlight(text) } else { learn.ui.Line.of(text, .Plain) }
+    for part in learn.ui.cut_line(body, std.num.max(sheet.width.saturating_sub(2), 1)) {
+        let row = learn.ui.Line.of("$bar ", .Faint)
+        row.join(part)
+        sheet.add(row)
+    }
+}
+
+// Four spaces mark Blood code too.
+priv fn Sheet.indented(mut sheet: Sheet, line: str) {
+    if sheet.gap && sheet.in_code {
+        sheet.gap = false
+        sheet.code("", true)
+    }
+    sheet.code(line, true)
+    sheet.in_code = true
+}
+
+// A fenced line without the indent its fence had.
+priv fn without_indent(line: str, indent: u64) -> str {
+    let at: u64 = 0
+    while at < indent && at < line.len() && line.byte(at) == ' ' { at += 1 }
+    line[at..].clone()
+}
+
+// Where the text of a list item starts, if `bare` is one.
+priv fn item_text(bare: str) -> Option<u64> {
+    if bare.starts_with("- ") || bare.starts_with("* ") { return .Some(2) }
+    if !is_numbered_item(bare) { return .None }
+    let at: u64 = 0
+    while bare.byte(at) != '.' { at += 1 }
+    .Some(at + 2)
+}

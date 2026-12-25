@@ -1,0 +1,16 @@
+{
+  "title": "Calling C",
+  "guide": "ffi",
+  "exercises": [
+    {
+      "name": "ffi1",
+      "concept": "calling a C function",
+      "fails": "compile:dot_call"
+    },
+    {
+      "name": "ffi2",
+      "concept": "passing a struct to C",
+      "fails": "compile:unbound_name"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "title": "Bytes",
+  "guide": "bytes",
+  "exercises": [
+    {
+      "name": "bytes1",
+      "concept": "Bytes and b\"...\"",
+      "fails": "compile:type_mismatch"
+    },
+    {
+      "name": "bytes2",
+      "concept": "finding and slicing without copying",
+      "fails": "test"
+    },
+    {
+      "name": "bytes3",
+      "concept": "Reader and byte order",
+      "fails": "compile:typed_hole"
+    },
+    {
+      "name": "bytes4",
+      "concept": "checking UTF-8 from outside",
+      "fails": "compile:unbound_name"
+    }
+  ]
+}

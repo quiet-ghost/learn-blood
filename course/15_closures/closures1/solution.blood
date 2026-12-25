@@ -1,0 +1,36 @@
+// closures1: filter and map
+//
+// A closure is a small function written where it is used: `{ name => result }`. A `Vec` has
+// methods that take one and run it on every item. That saves writing the loop, the empty list
+// and the `push` yourself. Each of these two builds a new `Vec` and leaves the old one alone:
+//     let even = numbers.filter { n => n % 2 == 0 }    // keeps the items that answer true
+//     let doubled = numbers.map { n => n * 2 }         // puts each result in the item's place
+// A closure can also read the names around it, such as a parameter of the function it is in.
+//
+// Your task: a fridge logs its temperature every hour. `too_warm` should give the readings
+// above `limit`. `in_tenths` should give every reading times ten, for a display that counts
+// in tenths of a degree.
+
+namespace closures1
+
+fn too_warm(readings: Vec<u64>, limit: u64) -> Vec<u64> {
+    readings.filter { r => r > limit }
+}
+
+fn in_tenths(readings: Vec<u64>) -> Vec<u64> {
+    readings.map { r => r * 10 }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "only the readings above the limit" {
+    assert too_warm([3, 9, 5, 4, 12], 4) == [9, 5, 12]
+    assert too_warm([3, 9, 5], 8) == [9]
+    assert too_warm([3, 4], 4) == []
+    assert too_warm([], 4) == []
+}
+
+test "every reading in tenths" {
+    assert in_tenths([3, 9, 0]) == [30, 90, 0]
+    assert in_tenths([]) == []
+}

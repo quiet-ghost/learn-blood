@@ -1,0 +1,165 @@
+// The command line: what to run, and the help text.
+namespace learn.args
+
+@derive(Eq)
+pub enum Action {
+    Watch { manual: bool, edit_cmd: Option<str> },
+    Run { name: Option<str> },
+    Hint { name: Option<str> },
+    Lesson { name: Option<str> },
+    List,
+    Reset { name: str },
+    CheckAll,
+    Verify { names: Vec<str>, clean: bool },
+    Sync,
+    Help,
+    Version,
+}
+
+pub struct Usage { pub text: str }
+
+priv const HELP_HINT: str = "Run ./learn-blood --help to see the commands."
+
+pub fn parse(words: Vec<str>) -> Action fails { Usage } {
+    let manual = false
+    let clean = false
+    let edit_cmd: Option<str> = .None
+    let plain: Vec<str> = []
+    let i: u64 = 0
+    while i < words.len() {
+        let word: str = words[i].clone()
+        i += 1
+        if word == "--help" || word == "-h" { return .Help }
+        if word == "--version" { return .Version }
+        if word == "--manual-run" {
+            manual = true
+        } else if word == "--clean" {
+            clean = true
+        } else if word == "--edit-cmd" {
+            if i >= words.len() {
+                fail Usage { text: "--edit-cmd needs a command, for example: --edit-cmd nvim" }
+            }
+            edit_cmd = .Some(words[i].clone())
+            i += 1
+        } else if word.starts_with("--edit-cmd=") {
+            edit_cmd = .Some(word[11..].clone())
+        } else if word.starts_with("-") {
+            fail unknown_option(word)
+        } else {
+            plain.push(word.clone())
+        }
+    }
+    if plain.is_empty() {
+        if clean { fail Usage { text: "--clean only goes with `verify`. $HELP_HINT" } }
+        return .Watch { manual, edit_cmd }
+    }
+    let command: str = plain[0].clone()
+    if manual || edit_cmd.is_some() {
+        fail Usage { text: "--manual-run and --edit-cmd only go with watch mode, not `$command`." }
+    }
+    if clean && command != "verify" {
+        fail Usage { text: "--clean only goes with `verify`. $HELP_HINT" }
+    }
+    let operands: Vec<str> = []
+    for at in 1..plain.len() { operands.push(plain[at].clone()) }
+    subcommand(command, operands, clean)?
+}
+
+priv fn subcommand(command: str, operands: Vec<str>, clean: bool) -> Action fails { Usage } {
+    if command == "verify" { return .Verify { names: operands.clone(), clean } }
+    if command == "run" { return .Run(optional_name(command, operands)?) }
+    if command == "hint" { return .Hint(optional_name(command, operands)?) }
+    if command == "lesson" { return .Lesson(optional_name(command, operands)?) }
+    if command == "reset" {
+        let .Some(name) = optional_name(command, operands)? else {
+            fail Usage { text: "reset needs an exercise name, for example: ./learn-blood reset intro1" }
+        }
+        return .Reset(name.clone())
+    }
+    let action: Action = if command == "list" {
+        .List
+    } else if command == "check-all" {
+        .CheckAll
+    } else if command == "sync" {
+        .Sync
+    } else if command == "help" {
+        .Help
+    } else {
+        fail unknown_command(command)
+    }
+    if !operands.is_empty() {
+        fail Usage { text: "`$command` takes no names. $HELP_HINT" }
+    }
+    action
+}
+
+priv fn optional_name(command: str, operands: Vec<str>) -> Option<str> fails { Usage } {
+    if operands.len() > 1 {
+        fail Usage { text: "`$command` takes one exercise name at most." }
+    }
+    if operands.is_empty() { .None } else { .Some(operands[0].clone()) }
+}
+
+priv fn unknown_command(word: str) -> Usage {
+    let commands: Vec<str> = ["run", "hint", "lesson", "list", "reset", "check-all", "verify", "sync", "help"]
+    Usage { text: suggestion("Unknown command `$word`.", word, commands) }
+}
+
+priv fn unknown_option(word: str) -> Usage {
+    let options: Vec<str> = ["--manual-run", "--edit-cmd", "--clean", "--help", "--version"]
+    Usage { text: suggestion("Unknown option `$word`.", word, options) }
+}
+
+// `problem`, then the closest candidate if one is near enough.
+pub fn suggestion(problem: str, word: str, candidates: Vec<str>) -> str {
+    let out: str = problem.clone()
+    if nearest(word, candidates) is .Some(near) { out.push(" Did you mean `$near`?") }
+    out.push(" ")
+    out.push(HELP_HINT)
+    out
+}
+
+pub fn nearest(word: str, candidates: Vec<str>) -> Option<str> {
+    let best: Option<str> = .None
+    let best_distance: u64 = 3
+    for candidate in candidates {
+        if std.text.damerau_levenshtein(word, candidate, 2) is .Some(distance) {
+            if distance < best_distance && distance < candidate.len() {
+                best_distance = distance
+                best = .Some(candidate.clone())
+            }
+        }
+    }
+    best
+}
+
+pub fn help() -> str {
+    let lines: Vec<str> = [
+        "learn-blood: small exercises for learning Blood.",
+        "",
+        "Usage: ./learn-blood [COMMAND]",
+        "",
+        "Learning:",
+        "  (no command)        watch the current exercise and check it on every save",
+        "  run [NAME]          check one exercise and print the result",
+        "  hint [NAME]         print the hint",
+        "  lesson [NAME]       print the lesson of the exercise's topic",
+        "  list                pick an exercise from the list",
+        "  reset NAME          put the starter files back (your changes are lost)",
+        "  check-all           check every exercise and update your progress",
+        "",
+        "While watching, w explains an error and t opens the lesson.",
+        "",
+        "Options for watch mode:",
+        "  --manual-run        check only when you press r",
+        "  --edit-cmd CMD      command for the e key (else $$VISUAL, else $$EDITOR)",
+        "",
+        "  -h, --help          show this help",
+        "  --version           show the version",
+        "",
+        "Maintaining the course:",
+        "  verify [NAME...]    check the course itself (--clean: exercises must be untouched)",
+        "  sync                add missing exercise files",
+    ]
+    std.text.join(lines, "\n")
+}

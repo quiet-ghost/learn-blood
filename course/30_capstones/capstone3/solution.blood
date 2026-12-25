@@ -1,0 +1,129 @@
+// capstone3: A calculator
+//
+// `calculate("2 + 3 * 4")` is 14. The parts of the text, its tokens, have a space between
+// them. The text is first read into a tree, and the tree is then worked out:
+//     2 + 3 * 4   becomes   Add(Num(2), Mul(Num(3), Num(4)))
+// An `Expr` can hold other `Expr`s, so one type describes a sum of any size. With the tree in
+// between, reading settles what binds tighter, and working out needs no such rules.
+//
+// `*` and `/` bind tighter than `+` and `-`, and brackets tighter still. The parser gets this
+// from three functions that call one another: an expression is made of terms, a term is made
+// of factors, and a factor in brackets is an expression again. `parse_expr` is written.
+//
+// Your task: write the three functions marked TODO. Each test is named after the TODO it
+// checks, and they are easiest in order.
+
+namespace capstone3
+
+enum Expr {
+    Num(i64),
+    Add(Expr, Expr),
+    Sub(Expr, Expr),
+    Mul(Expr, Expr),
+    Div(Expr, Expr),
+}
+
+@derive(Copy, Eq, Show)
+enum CalcError { DivideByZero, Syntax }
+
+/// The token at `at`, or an empty string after the last one.
+fn peek(tokens: Vec<str>, at: u64) -> str {
+    if at < tokens.len() { tokens[at].clone() } else { "" }
+}
+
+/// An expression is terms joined by `+` and `-`. `at` moves past what has been read.
+fn parse_expr(tokens: Vec<str>, mut at: u64) -> Expr fails { CalcError } {
+    let left = parse_term(tokens, mut at)?
+    while peek(tokens, at) == "+" || peek(tokens, at) == "-" {
+        let sign = peek(tokens, at)
+        at += 1
+        let right = parse_term(tokens, mut at)?
+        left = if sign == "+" { Expr.Add(left, right) } else { Expr.Sub(left, right) }
+    }
+    left
+}
+
+fn eval(expr: Expr) -> i64 fails { CalcError } {
+    match expr {
+        .Num(n) => n,
+        .Add(a, b) => eval(a)? + eval(b)?,
+        .Sub(a, b) => eval(a)? - eval(b)?,
+        .Mul(a, b) => eval(a)? * eval(b)?,
+        .Div(a, b) => {
+            let by = eval(b)?
+            if by == 0 { fail .DivideByZero }
+            eval(a)? / by
+        }
+    }
+}
+
+fn parse_factor(tokens: Vec<str>, mut at: u64) -> Expr fails { CalcError } {
+    let token = peek(tokens, at)
+    at += 1
+    if token == "(" {
+        let inner = parse_expr(tokens, mut at)?
+        if peek(tokens, at) != ")" { fail .Syntax }
+        at += 1
+        return inner
+    }
+    try { Expr.Num(std.num.parse_i64(token)?) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail .Syntax
+    }
+}
+
+fn parse_term(tokens: Vec<str>, mut at: u64) -> Expr fails { CalcError } {
+    let left = parse_factor(tokens, mut at)?
+    while peek(tokens, at) == "*" || peek(tokens, at) == "/" {
+        let sign = peek(tokens, at)
+        at += 1
+        let right = parse_factor(tokens, mut at)?
+        left = if sign == "*" { Expr.Mul(left, right) } else { Expr.Div(left, right) }
+    }
+    left
+}
+
+fn calculate(text: str) -> i64 fails { CalcError } {
+    let tokens = text.split(" ")
+    let at: u64 = 0
+    let tree = parse_expr(tokens, mut at)?
+    if at != tokens.len() { fail .Syntax }
+    eval(tree)?
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+priv fn problem_with(text: str) -> Option<CalcError> {
+    try {
+        let _ = calculate(text)?
+        .None
+    } catch {
+        problem => .Some(problem)
+    }
+}
+
+test "TODO 1: a tree is worked out" {
+    let sum = Expr.Add(Expr.Num(2), Expr.Mul(Expr.Num(3), Expr.Num(4)))
+    assert eval(sum)? == 14
+    assert eval(Expr.Div(Expr.Sub(Expr.Num(1), Expr.Num(8)), Expr.Num(2)))? == -3
+}
+
+test "TODO 2: numbers and brackets" {
+    assert calculate("( ( 7 ) )")? == 7
+    assert calculate("10 - 4 - 3")? == 3
+}
+
+test "TODO 3: times and divide come first" {
+    assert calculate("2 + 3 * 4")? == 14
+    assert calculate("( 2 + 3 ) * 4")? == 20
+    assert calculate("100 / 5 / 2 - 1")? == 9
+    assert calculate("2 * ( 9 - 4 * 2 ) + 7 / 2")? == 5
+}
+
+test "whole program: what cannot be worked out" {
+    assert problem_with("1 / ( 2 - 2 )") == .Some(.DivideByZero)
+    assert problem_with("") == .Some(.Syntax)
+    assert problem_with("2 +") == .Some(.Syntax)
+    assert problem_with("( 1 + 2") == .Some(.Syntax)
+    assert problem_with("1 2") == .Some(.Syntax)
+    assert problem_with("two") == .Some(.Syntax)
+}

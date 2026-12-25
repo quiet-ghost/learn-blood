@@ -1,0 +1,204 @@
+namespace learn.reader
+
+priv fn vivid() -> learn.style.Style { learn.style.Style { color: true, unicode: true } }
+
+priv fn texts(rows: Vec<learn.ui.Line>) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in rows { out.push(row.text()) }
+    out
+}
+
+priv fn shown(text: str, width: u64) -> Vec<str> {
+    let parts: Vec<Part> = [Part.Prose(text.clone())]
+    texts(rendered(parts, width, vivid()))
+}
+
+priv fn printed(text: str, width: u64) -> Vec<str> {
+    let parts: Vec<Part> = [Part.Prose(text.clone())]
+    plain_rows(parts, width)
+}
+
+priv fn sample() -> Document {
+    let text: str = "# Loops 日本\n\nA paragraph with `code` and 日本日本日本日本日本日本 in it.\n\n```blood\nlet total: u64 = 0 // 日本日本日本日本日本日本日本日本日本日本日本日本\n```\n\n- one\n- two\n"
+    for i in 0..40 { text.push("\nParagraph $i.\n") }
+    let parts: Vec<Part> = [Part.Entries("What: a thing.\nWhy: a reason.\nLook for: a place."), Part.Prose(text)]
+    Document { title: "What this means", about: "typed_hole", parts }
+}
+
+priv fn drawn(style: learn.style.Style, cols: u64, rows: u64) -> Vec<str> {
+    let doc = sample()
+    let f = learn.ui.frame_for(cols, rows)
+    screen(doc, rendered(doc.parts, text_columns(f), style), 0, style, f)
+}
+
+priv fn visible(rows: Vec<str>) -> str {
+    let out: str = ""
+    for row in rows {
+        out.push(learn.style.clean(row))
+        out.push("\n")
+    }
+    out
+}
+
+test "plain rows lose heading marks" {
+    assert printed("# Loops\n\n## for", 80) == ["Loops", "", "for"]
+}
+
+test "plain rows indent fenced code and keep no fences" {
+    let rows = printed("Try:\n```blood\nfn one() -> u64 { 1 }\n\n# not a heading\n```\nDone.", 80)
+    assert rows == ["Try:", "    fn one() -> u64 { 1 }", "", "    # not a heading", "Done."]
+}
+
+test "plain rows cut code at the column, not between words" {
+    assert printed("```\nlet total = 1\n```", 10) == ["    let to", "tal = 1"]
+    assert printed("    let total = 1", 10) == ["    let to", "tal = 1"]
+}
+
+test "plain rows refill a paragraph only when a line is too wide" {
+    assert printed("aaa\nbbb", 8) == ["aaa", "bbb"]
+    assert printed("aaa bbb ccc\nddd", 8) == ["aaa bbb", "ccc ddd"]
+}
+
+test "plain rows don't join list items to the text above" {
+    let rows = printed("A very long sentence here\n- item\n1. step", 12)
+    assert rows == ["A very long", "sentence", "here", "- item", "1. step"]
+}
+
+test "plain rows keep entries and leave no gap for empty parts" {
+    let parts: Vec<Part> = [Part.Prose("# Title"), Part.Entries("What: a\nWhy: b"), Part.Prose("")]
+    assert plain_rows(parts, 80) == ["Title", "", "What: a", "Why: b"]
+}
+
+test "a first heading gets the mark, later ones don't" {
+    assert shown("# Loops\n\n\n## for", 80) == ["◆  Loops", "", "for"]
+}
+
+test "paragraphs are filled and list items hang" {
+    assert shown("aaa\nbbb", 80) == ["aaa bbb"]
+    let rows = shown("A very long sentence here\n- item one two\n1. step", 12)
+    assert rows == ["A very long", "sentence", "here", "• item one", "  two", "1. step"]
+    assert shown("- a\n  b\n\nc\nd", 80) == ["• a b", "", "c d"]
+}
+
+test "code stands behind a bar and is cut at the column" {
+    let rows = shown("Try:\n```blood\nfn one() -> u64 { 1 }\n\n# not a heading\n```\nDone.", 80)
+    assert rows == ["Try:", "▏ fn one() -> u64 { 1 }", "▏", "▏ # not a heading", "Done."]
+    assert shown("```\nlet total = 1\n```", 10) == ["▏ let tota", "▏ l = 1"]
+}
+
+test "indented code goes on across a blank line" {
+    assert shown("Wrong:\n\n    a()\n\n    b()\n\nThen.", 80) == ["Wrong:", "", "▏ a()", "▏", "▏ b()", "", "Then."]
+}
+
+test "without UTF-8 the marks are ASCII" {
+    let parts: Vec<Part> = [Part.Prose("# T\n\n- a\n```\nx\n```")]
+    let rows = texts(rendered(parts, 40, learn.style.Style { color: false }))
+    assert rows == ["*  T", "", "- a", "| x"]
+}
+
+test "a table is aligned under a rule, without its pipes" {
+    let table: str = "Text.\n\n| Derive | Gives |\n|---|---|\n| `Eq` | `==` and `!=` |\n| `Hash` with `Eq` | a key |\nThen."
+    let rule = std.text.repeat("─", 23)
+    let header: str = "Derive        Gives"
+    assert shown(table, 80) == ["Text.", "", header, rule, "Eq            == and !=", "Hash with Eq  a key", "Then."]
+}
+
+test "a wide table wraps its last column, or stacks its cells when narrow" {
+    let table: str = "| a | b |\n|:--|--:|\n| key | one two three four five six seven eight nine ten eleven twelve |"
+    let rule = std.text.repeat("─", 50)
+    assert shown(table, 50) == ["a    b", rule, "key  one two three four five six seven eight nine", "     ten eleven twelve"]
+    let narrow = std.text.repeat("─", 20)
+    assert shown(table, 20) == ["a", "  b", narrow, "key", "  one two three four", "  five six seven", "  eight nine ten", "  eleven twelve"]
+}
+
+test "a table keeps escaped pipes, and pipes without a rule stay as written" {
+    assert shown("| x |\n|---|\n| a \\| b |", 80) == ["x", "─────", "a | b"]
+    assert shown("| not a table |", 80) == ["| not a table |"]
+}
+
+test "a table fits every width" {
+    let parts: Vec<Part> = [Part.Prose("| Bound | Allows | More |\n|---|---|---|\n| `std.Clone` | a copy 日本日本日本日本日本日本 | 日本日本日本日本日本日本日本日本日本日本日本日本 |")]
+    let widths: Vec<u64> = [20, 38, 50, 72, 92]
+    for width in widths {
+        for row in rendered(parts, width, vivid()) { assert row.width() <= width }
+        for row in rendered(parts, width, learn.style.Style { color: false }) { assert row.width() <= width }
+    }
+}
+
+test "entries are labelled and empty parts leave no gap" {
+    let parts: Vec<Part> = [Part.Prose("# T"), Part.Entries("What: a\nWhy: b"), Part.Prose("")]
+    let rows = texts(rendered(parts, 80, vivid()))
+    assert rows[0] == "◆  T"
+    assert rows[1] == ""
+    let all = std.text.join(rows, "\n")
+    assert all.contains("What") && all.contains("Why")
+    assert rows[rows.len() - 1] != ""
+}
+
+test "the reader fits every window" {
+    let widths: Vec<u64> = [40, 60, 80, 120, 200]
+    let heights: Vec<u64> = [10, 15, 24, 50]
+    for cols in widths {
+        for rows in heights {
+            let out = drawn(vivid(), cols, rows)
+            assert out.len() == rows
+            for row in out { assert learn.style.text_width(learn.style.clean(row)) <= cols }
+            let seen = visible(out)
+            assert seen.contains("scroll") && seen.contains("back")
+            assert seen.contains("lines 1-") && seen.contains("typed_hole")
+        }
+    }
+}
+
+test "without colour or UTF-8 the reader has no escape codes and only ASCII around the text" {
+    let parts: Vec<Part> = [Part.Prose("# T\n\n- a\n\n    b")]
+    let doc = Document { title: "Lesson", about: "Loops", parts }
+    let style = learn.style.Style { color: false }
+    let f = learn.ui.frame_for(60, 15)
+    let seen = visible(screen(doc, rendered(doc.parts, 56, style), 0, style, f))
+    for row in screen(doc, rendered(doc.parts, 56, style), 0, style, f) { assert !row.contains("\x1b") }
+    for i in 0..seen.len() { assert seen.byte(i) < 128 }
+}
+
+test "the arrows stand clear of their label" {
+    assert visible(drawn(vivid(), 80, 24)).contains("↑↓  scroll")
+    assert visible(drawn(learn.style.Style { color: false }, 80, 24)).contains("up/down scroll")
+}
+
+test "a short window gives up blank rows, then the header" {
+    let tall = room(24, 1)
+    assert tall.head == 3 && tall.gap == 1 && tall.body == 19
+    let short = room(5, 1)
+    assert short.head == 2 && short.gap == 0 && short.body == 2
+    let tiny = room(3, 1)
+    assert tiny.head == 0 && tiny.body == 2
+    assert room(1, 1).body == 1
+}
+
+test "scrolling stops at both ends" {
+    assert scrolled(0, .Up, 96, 30) == 0
+    assert scrolled(0, .Down, 96, 30) == 1
+    assert scrolled(0, .PageDown, 96, 30) == 30
+    assert scrolled(60, .PageDown, 96, 30) == 66
+    assert scrolled(40, .PageUp, 96, 30) == 10
+    assert scrolled(5, .First, 96, 30) == 0
+    assert scrolled(5, .Last, 96, 30) == 66
+    assert scrolled(0, .Down, 10, 30) == 0
+}
+
+test "the position names the lines shown" {
+    assert position(0, 30, 96).text() == "lines 1-30 of 96"
+    assert position(66, 30, 96).text() == "lines 67-96 of 96"
+    assert position(0, 30, 4).text() == "lines 1-4 of 4"
+    assert position(0, 30, 0).text() == "lines 0-0 of 0"
+}
+
+test "the opening key, q and Esc go back" {
+    assert command(.Char(119), 'w') == Command.Back
+    assert command(.Char(116), 'w') == Command.Nothing
+    assert command(.Char(113), 't') == Command.Back
+    assert command(.Esc, 't') == Command.Back
+    assert command(.Char(32), 't') == Command.Go(.PageDown)
+    assert command(.Char(106), 't') == Command.Go(.Down)
+    assert command(.CtrlC, 't') == Command.Quit
+}

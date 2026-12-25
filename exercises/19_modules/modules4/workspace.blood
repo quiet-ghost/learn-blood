@@ -1,0 +1,4 @@
+Workspace {
+    members: ["app", "shipping"]
+    toolchain: "0.0.23"
+}

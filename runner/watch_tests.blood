@@ -1,0 +1,191 @@
+namespace learn.watch
+
+priv fn steady() -> Look {
+    Look {
+        complete: true,
+        same_as_before: true,
+        same_as_checked: false,
+        missing_ns: 0,
+        manual: false,
+        forced: false,
+    }
+}
+
+test "settled new text is checked" {
+    assert after_look(steady()) == Step.Check
+}
+
+test "text still changing waits" {
+    let look = steady()
+    look.same_as_before = false
+    assert after_look(look) == Step.Settle
+}
+
+test "checked text is left alone until asked" {
+    let look = steady()
+    look.same_as_checked = true
+    assert after_look(look) == Step.Idle
+    look.forced = true
+    assert after_look(look) == Step.Check
+}
+
+test "manual mode ignores saves" {
+    let look = steady()
+    look.manual = true
+    assert after_look(look) == Step.Idle
+    look.forced = true
+    assert after_look(look) == Step.Check
+}
+
+test "a missing file only counts after a second" {
+    let look = steady()
+    look.complete = false
+    look.missing_ns = 500_000_000
+    assert after_look(look) == Step.Settle
+    look.missing_ns = 1_000_000_000
+    assert after_look(look) == Step.Missing
+}
+
+test "a change during a check restarts it, except in manual mode" {
+    assert outdated(false, false)
+    assert !outdated(true, false)
+    assert !outdated(false, true)
+}
+
+test "keys, with and without a question open" {
+    assert want(.Char(110), false) == Want.Next
+    assert want(.Char(113), false) == Want.Quit
+    assert want(.Char(120), false) == Want.AskReset
+    assert want(.Char(119), false) == Want.Why
+    assert want(.Char(116), false) == Want.Lesson
+    assert want(.Up, false) == Want.Nothing
+    assert want(.Char(121), true) == Want.Reset
+    assert want(.Char(110), true) == Want.Cancel
+    assert want(.Esc, true) == Want.Cancel
+    assert want(.CtrlC, true) == Want.Quit
+}
+
+test "n moves on only from a current pass" {
+    assert next_block(false, true, true) == .None
+    assert next_block(true, true, false).is_some()
+    assert next_block(false, false, true).is_some()
+    assert next_block(false, true, false).is_some()
+}
+
+test "a failed check makes a solved exercise pending again" {
+    provide { std.sys.MemFs } {
+        learn.course.write_tiny_course("/p")?
+        let c = learn.course.load("/p")?
+        let p = learn.progress.open(c)
+        record(mut p, "one1", .Passed)?
+        record(mut p, "one1", .ToolFailed)?
+        assert p.is_done("one1")
+        record(mut p, "one1", .TestsChanged)?
+        assert !p.is_done("one1")
+        assert !learn.progress.open(c).is_done("one1")
+    }
+}
+
+test "failures without a code are named in words" {
+    let e = learn.explain.Explanation {
+        name: "assert_failed",
+        known: true,
+        short: "What: x",
+        more: "",
+        guide: "testing",
+    }
+    assert meaning_heading(e) == "What this means: a failed assert"
+    assert meaning_pointer(e) == "Press w to see what a failed assert means."
+    let doc = why_document(e)
+    assert doc.title == "What this means"
+    assert doc.about == "a failed assert"
+    assert doc.parts.len() == 3
+    e.name = "use_after_move"
+    e.known = false
+    assert meaning_pointer(e) == "No explanation of use_after_move yet. Try: blood guide testing"
+}
+
+priv fn outcome(kind: learn.outcome.Kind, text: str, passed: u64, total: u64) -> learn.outcome.Outcome {
+    let o = learn.outcome.Outcome.new(kind, text)
+    o.passed = passed
+    o.total = total
+    o
+}
+
+test "the status row says where the exercise stands" {
+    let s = State.new(0)
+    assert status_of(s).word == "CHECKING"
+    assert status_of(s).sentence == "Checking your last save."
+    s.result = .Some(outcome(.Test, "", 1, 3))
+    assert status_of(s).word == "NOT SOLVED"
+    assert status_of(s).sentence == "1 of 3 tests pass."
+    s.stale = true
+    assert status_of(s).word == "CHANGED"
+    assert status_of(s).sentence == "Press r to check it."
+    s.stale = false
+    s.result = .Some(outcome(.Passed, "", 1, 1))
+    assert status_of(s).word == "SOLVED"
+    assert status_of(s).sentence == "The test passes."
+    s.result = .Some(outcome(.ToolFailed, "", 0, 0))
+    assert status_of(s).word == "CHECK STOPPED"
+    s.failure = "no toolchain"
+    assert status_of(s).word == "CHECK STOPPED"
+    s.missing = true
+    assert status_of(s).word == "FILE MISSING"
+}
+
+test "a package that could not be downloaded stops only its own check" {
+    let s = State.new(0)
+    s.result = .Some(outcome(.NotFetched, "", 0, 0))
+    assert status_of(s).word == "CHECK STOPPED"
+    assert status_of(s).sentence == "A package it needs could not be downloaded."
+    provide { std.sys.MemFs } {
+        learn.course.write_tiny_course("/p")?
+        let c = learn.course.load("/p")?
+        let p = learn.progress.open(c)
+        record(mut p, "one1", .Passed)?
+        record(mut p, "one1", .NotFetched)?
+        assert p.is_done("one1")
+    }
+}
+
+test "a download is named while it runs" {
+    let s = State.new(0)
+    s.fetching = true
+    assert status_of(s).word == "CHECKING"
+    assert status_of(s).sentence == "Downloading a package this exercise needs."
+}
+
+test "a result is of an earlier save while checking or waiting for r" {
+    let s = State.new(0)
+    assert earlier_save(s)
+    s.result = .Some(outcome(.Test, "", 0, 1))
+    assert !earlier_save(s)
+    s.stale = true
+    assert earlier_save(s)
+}
+
+test "a result that no longer counts stays for drawing" {
+    let s = State.new(0)
+    s.result = .Some(outcome(.Test, "first", 0, 1))
+    drop_result(mut s)
+    assert s.result.is_none()
+    assert s.previous.is_some()
+    // Dropping twice, as a rerun does before its check, keeps it.
+    drop_result(mut s)
+    assert s.previous.is_some()
+    assert status_of(s).word == "CHECKING"
+    assert State.new(0).previous.is_none()
+}
+
+test "a pass shows only what the program printed" {
+    let said = outcome(.Passed, "test \"a\" printed:\n  hi\n\nAll 2 tests passed.", 2, 2)
+    assert shown_of(said, .None, .Some("note"), false).output == "test \"a\" printed:\n  hi"
+    assert shown_of(said, .None, .Some("note"), false).learned == "note"
+    assert shown_of(said, .None, .Some("note"), true).learned == ""
+    let quiet = outcome(.Passed, "The test passed.", 1, 1)
+    assert shown_of(quiet, .None, .None, false).output == ""
+    let failed = outcome(.Test, "All 2 tests passed.", 2, 2)
+    assert shown_of(failed, .None, .Some("note"), false).output == "All 2 tests passed."
+    assert shown_of(failed, .None, .Some("note"), false).learned == ""
+}

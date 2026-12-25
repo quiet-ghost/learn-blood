@@ -1,0 +1,40 @@
+// strings5: Cutting text
+//
+// `text[a..b]` is the part of `text` from byte `a` up to, but not including, byte `b`:
+//     "notebook"[0..4]    is "note"
+//     "notebook"[4..]     is "book": with no end, it runs to the end
+// The positions count bytes. A cut through the middle of a character such as `é` stops the
+// program with `utf8_boundary` instead of handing on half a character as if it were text. Two
+// methods help:
+//     text.is_char_boundary(n)       is it safe to cut at byte `n`?
+//     text.floor_char_boundary(n)    the nearest safe position at or before byte `n`
+//
+// Your task: a phone shows a preview of each message. A message of up to 10 bytes is shown
+// whole. A longer one is cut to at most 10 bytes, never inside a character, and gets "...".
+
+namespace strings5
+
+const LIMIT: u64 = 10
+
+fn preview(message: str) -> str {
+    if message.len() <= LIMIT {
+        // Text in quotes is a new copy, so it can be handed back.
+        return "$message"
+    }
+    "${message[0..LIMIT]}..."
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "short messages are shown whole" {
+    assert preview("On my way") == "On my way"
+    assert preview("voilà ok") == "voilà ok"
+    assert preview("0123456789") == "0123456789"
+    assert preview("") == ""
+}
+
+test "long messages are cut and marked" {
+    assert preview("See you at the station") == "See you at..."
+    assert preview("Crème brûlée tonight?") == "Crème br..."
+    assert preview("Gate 12 → 14 now") == "Gate 12 ..."
+}

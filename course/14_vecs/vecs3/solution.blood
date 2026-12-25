@@ -1,0 +1,51 @@
+// vecs3: Looping over a Vec
+//
+// `for x in xs` visits every item in order, with no position to get wrong. It only lends each
+// one, to read or compare, so a loop can't change a list by accident. To change the items
+// where they are, write `for x in mut xs`. The function must have the Vec as `mut` for that.
+//     for score in mut scores {
+//         score *= 2
+//     }
+//
+// Your task: a thermometer reads a few degrees low. `correct` must raise every stored reading
+// by `offset`. `warmest` must give the highest reading, or 0 if there are none: write it
+// with a loop that only reads.
+
+namespace vecs3
+
+fn correct(mut readings: Vec<u64>, offset: u64) {
+    for reading in mut readings {
+        reading += offset
+    }
+}
+
+fn warmest(readings: Vec<u64>) -> u64 {
+    let best: u64 = 0
+    for reading in readings {
+        if reading > best {
+            best = reading
+        }
+    }
+    best
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "every reading is raised" {
+    let readings: Vec<u64> = [18, 21, 19]
+    correct(mut readings, 3)
+    assert readings[0] == 21
+    assert readings[1] == 24
+    assert readings[2] == 22
+    assert warmest(readings) == 24
+}
+
+test "no readings, or nothing to add" {
+    let none: Vec<u64> = []
+    correct(mut none, 5)
+    assert none.len() == 0
+    assert warmest(none) == 0
+    let same: Vec<u64> = [7]
+    correct(mut same, 0)
+    assert same[0] == 7
+}

@@ -1,0 +1,41 @@
+{
+  "title": "Concurrency",
+  "guide": "concurrency",
+  "exercises": [
+    {
+      "name": "concurrency1",
+      "concept": "scope, fork and joining",
+      "fails": "compile:linear_not_consumed"
+    },
+    {
+      "name": "concurrency2",
+      "concept": "all",
+      "fails": "compile:typed_hole"
+    },
+    {
+      "name": "concurrency3",
+      "concept": "race",
+      "fails": "test"
+    },
+    {
+      "name": "concurrency4",
+      "concept": "with_timeout",
+      "fails": "test"
+    },
+    {
+      "name": "concurrency5",
+      "concept": "channels",
+      "fails": "test"
+    },
+    {
+      "name": "concurrency6",
+      "concept": "atomics",
+      "fails": "compile:worker_violation"
+    },
+    {
+      "name": "concurrency7",
+      "concept": "par_map",
+      "fails": "compile:unbound_name"
+    }
+  ]
+}

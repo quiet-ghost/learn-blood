@@ -1,0 +1,91 @@
+// What a result puts below the path, as plain facts.
+namespace learn.watch
+
+pub struct Following {
+    // Only set when the next exercise starts another topic.
+    pub topic: str,
+    pub name: str,
+    pub concept: str,
+}
+
+// The numbers shown once the whole course is solved.
+pub struct Finished {
+    pub numbers: str,
+    pub pips: Vec<learn.ui.Line>,
+}
+
+pub struct Shown {
+    pub output: str = "",
+    pub why: Option<learn.explain.Explanation> = .None,
+    pub learned: str = "",
+    pub compare: str = "",
+    pub complete: str = "",
+    pub finished: Option<Finished> = .None,
+    pub following: Option<Following> = .None,
+}
+
+priv fn nothing_shown() -> Shown {
+    Shown { output: "" }
+}
+
+// On a pass only what the program printed is news; the status row already sums up.
+priv fn printed_only(o: learn.outcome.Outcome) -> str {
+    let summary: str = if o.passed == 1 { "The test passed." } else { "All ${o.passed} tests passed." }
+    if !o.text.ends_with(summary) { return o.text.clone() }
+    let before: str = o.text[0..o.text.len() - summary.len()].clone()
+    before.trim_end_view().to_owned()
+}
+
+// A stale result belongs to older text, so it claims nothing about what was learned.
+pub fn shown_of(
+    o: learn.outcome.Outcome,
+    why: Option<learn.explain.Explanation>,
+    learned: Option<str>,
+    stale: bool,
+) -> Shown {
+    let shown = nothing_shown()
+    if o.kind is .Passed {
+        shown.output = printed_only(o)
+        if !stale && learned is .Some(text) { shown.learned = text.clone() }
+    } else {
+        shown.output = o.text.clone()
+        shown.why = why.clone()
+    }
+    shown
+}
+
+// What follows from the progress after exercise `index` passed.
+priv fn add_after_pass(
+    mut shown: Shown,
+    c: learn.course.Course,
+    p: learn.progress.Progress,
+    index: u64,
+    style: learn.style.Style,
+) {
+    shown.compare = c.solution_path(index)
+    let done = p.done_count(c)
+    let total = c.exercises.len()
+    if done >= total {
+        let pips: Vec<learn.ui.Line> = []
+        for t in 0..c.topics.len() { pips.push(learn.ui.topic_pips(c, p, t, .None, style)) }
+        let numbers: str = "$done of $total exercises solved, in ${c.topics.len()} topics."
+        shown.finished = .Some(Finished { numbers, pips })
+        return
+    }
+    let topic = c.exercises[index].topic
+    let count = learn.ui.topic_done(c, p, topic)
+    if count.0 == count.1 {
+        let left = learn.ui.topics_left(c, p)
+        let unit: str = if left == 1 { "topic" } else { "topics" }
+        shown.complete = "${c.topics[topic].title}, ${count.0} of ${count.1} solved. $left $unit to go."
+    }
+    if p.next_pending(c, index) is .Some(j) {
+        let other = c.exercises[j].topic
+        let title: str = if other == topic { "" } else { c.topics[other].title.clone() }
+        shown.following = .Some(Following {
+            topic: title,
+            name: c.exercises[j].name.clone(),
+            concept: c.exercises[j].concept.clone(),
+        })
+    }
+}

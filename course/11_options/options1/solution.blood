@@ -1,0 +1,38 @@
+// options1: A value that may be missing
+//
+// An `Option<u64>` is either `.Some(n)`, holding a `u64`, or `.None`, holding nothing. Blood
+// has no null: the type says that there may be no answer, and the caller has to deal with it.
+//     fn half(n: u64) -> Option<u64> {
+//         if n % 2 == 0 { .Some(n / 2) } else { .None }
+//     }
+// A `match` takes one apart:
+//     match half(10) {
+//         .Some(h) => h,
+//         .None => 0,
+//     }
+//
+// Your task: friends split a restaurant bill evenly. `share` gives what each of them pays,
+// and there is no answer when nobody is at the table.
+
+namespace options1
+
+fn share(bill: u64, people: u64) -> Option<u64> {
+    if people > 0 {
+        .Some(bill / people)
+    } else {
+        .None
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "each one pays the same" {
+    assert share(60, 4) == .Some(15)
+    assert share(7, 2) == .Some(3)
+    assert share(0, 3) == .Some(0)
+}
+
+test "an empty table has no share" {
+    assert share(60, 0) == .None
+    assert share(0, 0) == .None
+}

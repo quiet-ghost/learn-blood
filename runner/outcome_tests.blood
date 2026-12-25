@@ -1,0 +1,231 @@
+namespace learn.outcome
+
+priv fn context_for(name: str, source: str) -> Context {
+    Context {
+        name: name.clone(),
+        dir: "exercises/t/$name",
+        toolchain: "0.0.23",
+        files: [Source { name: "$name.blood", text: source.clone() }],
+    }
+}
+
+priv fn read_json(json: str, exit: u8, context: Context) -> Outcome {
+    from_blood(Ran { stdout: "$json\n", stderr: "", status: .Some(exit) }, context)
+}
+
+priv fn times(text: str, needle: str) -> u64 {
+    text.split(needle).len() - 1
+}
+
+test "a repeated refusal is shown once, without Blood's internals" {
+    let json = r#"{"choices":[{"name":"s_compile.a","observation":null},{"name":"s_compile.a again","observation":null},{"name":"s_compile.b","observation":null}],"refusals":[{"name":"s_compile.a","why":"[check] rejected type_mismatch: expected `u64`, found `str` (s_compile.aa) at s_compile.blood:3:5 (expr 0)\n --> s_compile.blood:3:5\n  |\n3 |     \"x\""},{"name":"s_compile.a again","why":"[check] rejected type_mismatch: expected `u64`, found `str` (s_compile.aa) at s_compile.blood:3:5 (expr 0)\n --> s_compile.blood:3:5\n  |\n3 |     \"x\""},{"name":"s_compile.b","why":"[check] rejected type_mismatch: expected `str`, found `u64` (s_compile.bb) at s_compile.blood:6:5 (expr 0)\n --> s_compile.blood:6:5\n  |\n6 |     1"}],"exit_code":2}"#
+    let seen = read_json(json, 2, context_for("s_compile", ""))
+    assert seen.kind == .Compile
+    assert seen.code == "type_mismatch"
+    assert times(seen.text, "expected `u64`, found `str`") == 1
+    assert times(seen.text, "expected `str`, found `u64`") == 1
+    assert seen.text.contains("type_mismatch: expected `u64`, found `str`\n --> exercises/t/s_compile/s_compile.blood:3:5\n")
+    assert !seen.text.contains("(expr")
+    assert !seen.text.contains("s_compile.aa")
+    assert !seen.text.contains("rejected")
+}
+
+test "a file that does not load keeps its hint and position" {
+    let json = r#"{"choices":[],"refusals":[{"name":"request","why":"[load] rejected old_syntax: `let mut` was removed; write `let` instead (locals are mutable until borrowed) (s_load.blood) at s_load.blood:3:9\n --> s_load.blood:3:9\n  |\n3 |     let mut x: u64 = 1\n"}],"exit_code":2}"#
+    let seen = read_json(json, 2, context_for("s_load", ""))
+    assert seen.kind == .Compile
+    assert seen.code == "old_syntax"
+    assert seen.text.contains("(locals are mutable until borrowed)\n --> exercises/t/s_load/s_load.blood:3:9")
+    assert !seen.text.contains("(s_load.blood)")
+}
+
+test "a typed hole keeps the names in scope" {
+    let json = r#"{"choices":[],"refusals":[{"name":"s.a","why":"[check] rejected typed_hole: $h6 : u64\n  borrow n : u64\n  move half : u64 (s.aa) at s.blood:4:12 (expr 6)\n --> s.blood:4:12\n  |\n4 |     half + (?1: u64)"}],"exit_code":2}"#
+    let seen = read_json(json, 2, context_for("s", ""))
+    assert seen.code == "typed_hole"
+    assert seen.text.contains("borrow n : u64\n  move half : u64\n --> exercises/t/s/s.blood:4:12")
+}
+
+test "a failed assert shows the test, the line and both values" {
+    let json = r#"{"choices":[{"name":"s_assert.a","observation":{"stop":"Failed","detail":"blood failure: assert failed in s_assert:s_assert.a#65706b462479 (s_assert.blood:3)\n41 != 42\n"}},{"name":"s_assert.ok","observation":{"stop":"Complete","detail":""}}],"refusals":[],"exit_code":1}"#
+    let source = "namespace s_assert\ntest \"a\" {\n    assert 41 == 42\n}\n"
+    let seen = read_json(json, 1, context_for("s_assert", source))
+    assert seen.kind == .Test
+    assert seen.passed == 1
+    assert seen.total == 2
+    assert seen.text.contains("test \"a\" failed")
+    assert seen.text.contains(" --> exercises/t/s_assert/s_assert.blood:3\n  |\n3 |     assert 41 == 42")
+    assert seen.text.contains("values: 41 != 42")
+    assert !seen.text.contains("#65706")
+}
+
+test "Blood's report of a failed assert is not shown as program output" {
+    let json = r#"{"choices":[{"name":"s.every row","observation":{"stop":"Failed","detail":"blood failure: assert failed in s:s.every row#70b2829f3db9 (s.blood:3)\n30 != 36\n","stdout":"","stderr":"blood failure: assert failed in s:s.every row#70b2829f3db9 (s.blood:3)\n30 != 36\n"}}],"refusals":[],"exit_code":1}"#
+    let seen = read_json(json, 1, context_for("s", ""))
+    assert times(seen.text, "30 != 36") == 1
+    assert !seen.text.contains("printed:")
+    assert !seen.text.contains("blood failure")
+    assert !seen.text.contains("#70b2")
+}
+
+test "what a dead test printed itself stays, one blank line below the failure" {
+    let json = r#"{"choices":[{"name":"s.a","observation":{"stop":"Failed","detail":"blood trap: bounds_check in s:s.aa at s.blood:2: index 3 out of bounds for len 1\n","stderr":"s.blood:1: x = 5\n\nblood trap: bounds_check in s:s.aa#70b2829f3db9 at s.blood:2: index 3 out of bounds for len 1\nbacktrace:\n  #0 s_s.aa (0x55d6080b732f)\n"}}],"refusals":[],"exit_code":1}"#
+    let seen = read_json(json, 1, context_for("s", ""))
+    assert seen.text.ends_with("len 1\n --> exercises/t/s/s.blood:2\n\ntest \"a\" printed:\n  exercises/t/s/s.blood:1: x = 5")
+    assert !seen.text.contains("backtrace")
+    assert !seen.text.contains("#70b2")
+}
+
+test "a trap shows its code, message and line without a backtrace" {
+    let json = r#"{"choices":[{"name":"s_trap.a","observation":{"stop":"Failed","detail":"blood trap: bounds_check in s_trap:s_trap.aa at s_trap.blood:2: index 3 out of bounds for len 1\nbacktrace:\n  #0 s_trap_s_trap.aa (0x55d6080b732f)\n"}}],"refusals":[],"exit_code":1}"#
+    let seen = read_json(json, 1, context_for("s_trap", "namespace s_trap\n    xs[3]\n"))
+    assert seen.kind == .Trap
+    assert seen.code == "bounds_check"
+    assert seen.text.contains("bounds_check: index 3 out of bounds for len 1")
+    assert seen.text.contains("s_trap.blood:2\n  |\n2 |     xs[3]")
+    assert !seen.text.contains("backtrace")
+}
+
+test "the position is shown once, however wide the line number is" {
+    let context = context_for("s", "")
+    for line in ["5", "16", "123"] {
+        let pad: str = std.text.repeat(" ", line.len())
+        let why = "[check] rejected type_mismatch: expected `u64`, found `str` (s.f) at s.blood:$line:5 (expr 0)\n$pad--> s.blood:$line:5\n$pad |\n$line |     x"
+        let want = "type_mismatch: expected `u64`, found `str`\n$pad--> exercises/t/s/s.blood:$line:5\n$pad |\n$line |     x"
+        assert refusal_text(why, context) == want
+    }
+}
+
+test "a label after the position stays, and so does a note's block" {
+    let why = "[access] rejected live_view: `xs` is borrowed (s.f) at s.blood:12:5 (expr 3): `xs` changes here\n  --> s.blood:12:5\n   |\n12 |     xs\n at s.blood:9:13 (expr 0): `v` borrows `xs` here\n --> s.blood:9:13\n  |\n9 |     let v = xs"
+    let want = "live_view: `xs` is borrowed: `xs` changes here\n  --> exercises/t/s/s.blood:12:5\n   |\n12 |     xs\nnote: `v` borrows `xs` here\n --> exercises/t/s/s.blood:9:13\n  |\n9 |     let v = xs"
+    assert refusal_text(why, context_for("s", "")) == want
+}
+
+test "a note straight after the message ends the headline" {
+    let why = "[load] rejected duplicate_definition: `f` is declared twice (s.f)\n at s.blood:2:1: first declared here\n --> s.blood:2:1\n  |\n2 | fn f() {}"
+    let want = "duplicate_definition: `f` is declared twice\nnote: first declared here\n --> exercises/t/s/s.blood:2:1\n  |\n2 | fn f() {}"
+    assert refusal_text(why, context_for("s", "")) == want
+}
+
+test "a trap that is only a code says what it means" {
+    let json = r#"{"choices":[{"name":"s.a","observation":{"stop":"Failed","detail":"blood trap: integer_overflow in s:s.add at s.blood:2\n"}}],"refusals":[],"exit_code":1}"#
+    let seen = read_json(json, 1, context_for("s", ""))
+    assert seen.code == "integer_overflow"
+    assert seen.text.contains("\ninteger_overflow: a result did not fit in its integer type\n --> exercises/t/s/s.blood:2")
+}
+
+test "every common trap code has a meaning, and others stay bare" {
+    for code in [
+        "integer_overflow", "bounds_check", "division_by_zero", "utf8_boundary", "requires_violation",
+        "ensures_violation", "heap_budget_exceeded", "buffer_copy_budget_exceeded",
+        "step_budget_exceeded", "shift_out_of_bounds",
+    ] {
+        assert explained(code).starts_with("$code: ")
+    }
+    assert explained("double_free") == "double_free"
+}
+
+test "a test that never ends is reported as a loop" {
+    let json = r#"{"choices":[{"name":"s_hang.a","observation":{"stop":"Timeout","detail":"case timed out after 2000 ms"}}],"refusals":[],"exit_code":1}"#
+    let seen = read_json(json, 1, context_for("s_hang", ""))
+    assert seen.kind == .Timeout
+    assert seen.text.contains("may never end")
+}
+
+test "endless recursion is said in plain words, without Blood's backtrace" {
+    let json = r#"{"choices":[{"name":"s.a","observation":{"stop":"Crash","detail":"signal 11: blood crash: SIGSEGV (signal 11) addr=0x7ffd13a07ff8 (possible stack overflow)\nbacktrace:\n  #0 s_s.seats (0x560e9673bab8)\n  #1 s_s.seats (0x560e9673bae3)\n  [... 1023 frames repeated ...]\n","stderr":"s.blood:2: x = 5\nblood crash: SIGSEGV (signal 11) addr=0x7ffd13a07ff8 (possible stack overflow)\nbacktrace:\n  #0 s_s.seats (0x560e9673bab8)\n"}}],"refusals":[],"exit_code":1}"#
+    let seen = read_json(json, 1, context_for("s", ""))
+    assert seen.kind == .Trap
+    assert seen.code == "stack_overflow"
+    assert seen.key == "stack_overflow"
+    assert seen.text == "test \"a\" crashed: it probably ran out of stack.\n  in: s.seats\n\ntest \"a\" printed:\n  exercises/t/s/s.blood:2: x = 5"
+}
+
+test "any other crash only names the signal" {
+    let json = r#"{"choices":[{"name":"s.a","observation":{"stop":"Crash","detail":"signal 11: blood crash: SIGSEGV (signal 11) addr=0x0\nbacktrace:\n  #0 s_s.a (0x55d6080b732f)\n","stderr":"blood crash: SIGSEGV (signal 11) addr=0x0\nbacktrace:\n  #0 s_s.a (0x55d6080b732f)\n"}}],"refusals":[],"exit_code":1}"#
+    let seen = read_json(json, 1, context_for("s", ""))
+    assert seen.kind == .Trap
+    assert seen.code == "crash"
+    assert seen.key == "crash"
+    assert seen.text == "test \"a\" crashed (signal 11)."
+}
+
+test "an uncaught failure names the failure" {
+    let json = r#"{"choices":[{"name":"s_failure.a","observation":{"stop":"Failed","detail":"blood failure: test s_failure.a returned error std.NotFound (tag 1), propagated by '?' or 'fail'\n"}}],"refusals":[],"exit_code":1}"#
+    let seen = read_json(json, 1, context_for("s_failure", ""))
+    assert seen.kind == .Test
+    assert seen.text.contains("failure: std.NotFound (")
+    assert !seen.text.contains("tag 1")
+}
+
+test "a seeded test says which seed failed" {
+    let json = r#"{"choices":[{"name":"s.a","observation":{"stop":"Failed","seed":3,"detail":"assertion_failed: 1 != 2","stderr":"x\n"}},{"name":"s.b","observation":{"stop":"Complete","seed":null}}],"refusals":[],"exit_code":1}"#
+    let seen = read_json(json, 1, context_for("s", ""))
+    assert seen.text.starts_with("test \"a\" with seed 3 failed: an assert was false.")
+    assert seen.text.contains("test \"a\" with seed 3 printed:")
+    assert seen.key == "assert_failed"
+    assert times(seen.text, "with seed") == 2
+}
+
+test "the name for the explanation goes with the failure that names the outcome" {
+    let json = r#"{"choices":[{"name":"s.a","observation":{"stop":"Failed","detail":"assertion_failed: 1 != 2"}},{"name":"s.b","observation":{"stop":"Failed","detail":"blood trap: bounds_check in s:s.b at s.blood:2\n"}}],"refusals":[],"exit_code":1}"#
+    let seen = read_json(json, 1, context_for("s", ""))
+    assert seen.kind == .Trap
+    assert seen.key == "bounds_check"
+}
+
+test "passing tests show what they printed" {
+    let json = r#"{"choices":[{"name":"s_ok.a","observation":{"stop":"Complete","stdout":"","stderr":"s_ok.blood:2: x = 5\n"}}],"refusals":[],"exit_code":0}"#
+    let seen = read_json(json, 0, context_for("s_ok", ""))
+    assert seen.kind == .Passed
+    assert seen.passed == 1
+    assert seen.text.contains("test \"a\" printed:\n  exercises/t/s_ok/s_ok.blood:2: x = 5")
+    assert seen.text.contains("The test passed.")
+}
+
+test "no tests at all is not a pass" {
+    let json = r#"{"choices":[],"refusals":[{"name":"selection","why":"no matching tests"}],"exit_code":2}"#
+    assert read_json(json, 2, context_for("s", "")).kind == .Test
+}
+
+test "text that is no report is a tool failure with the way out" {
+    let ran = Ran { stdout: "", stderr: "toolchain 0.0.23 is not installed\n", status: .Some(1) }
+    let seen = from_blood(ran, context_for("s", ""))
+    assert seen.kind == .ToolFailed
+    assert seen.text.contains("is not installed")
+    assert seen.text.contains("blood toolchain install 0.0.23")
+}
+
+test "a toolchain that is there gets no install advice" {
+    let ran = Ran { stdout: "", stderr: "field 'toolchain' is root-only\n", status: .Some(2) }
+    let seen = from_blood(ran, context_for("s", ""))
+    assert seen.kind == .ToolFailed
+    assert !seen.text.contains("toolchain install")
+}
+
+test "an error report shows its message, pointing at the exercise's folder" {
+    let json = r#"{"route":"query-v2","ok":false,"error":"workspace_refused","message":"/home/a b/c/.learn-blood/check/package/app/package.blood: field 'toolchain' is root-only"}"#
+    let seen = read_json(json, 2, context_for("s", ""))
+    assert seen.kind == .ToolFailed
+    assert seen.text.ends_with("\n\nexercises/t/s/app/package.blood: field 'toolchain' is root-only")
+    assert !seen.text.contains("workspace_refused")
+}
+
+test "the checked folder is renamed wherever a message names it" {
+    let text = "cannot read `/p/.learn-blood/verify/w1/package`\nsee (/p/.learn-blood/check/package/s.blood)"
+    let want = "cannot read `exercises/t/s`\nsee (exercises/t/s/s.blood)"
+    assert in_exercise_folder(text, context_for("s", "")) == want
+}
+
+test "only whole file names are turned into project paths" {
+    let context = context_for("a", "")
+    assert rewrite_paths("a.blood:1 and data.blood:2", context) == "exercises/t/a/a.blood:1 and data.blood:2"
+}
+
+test "a check report lists its diagnostics" {
+    assert check_diagnostics(r#"{"ok":true,"diagnostics":[]}"#) is .Some(_)
+    let found = check_diagnostics(r#"{"ok":false,"diagnostics":["bad"]}"#)
+    assert found == .Some(["bad"])
+    assert check_diagnostics("nonsense") is .None
+}

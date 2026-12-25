@@ -1,0 +1,38 @@
+// testing2: Testing refusals
+//
+// Code that can fail is only tested when its failures are: if a check stops working, bad
+// input gets through while tests of the good cases stay green. `try f()` turns a call into a
+// `Result`, and `is` checks which answer came back, data included:
+//     assert (try lend(book)) is .Err(.AlreadyOut)
+//     assert (try lend(book)) is .Err(.Overdue { days: 3 })
+// Also try the edges: zero, and a value exactly at a limit.
+//
+// The rules: a gift card pays any price up to its whole balance, and `pay` gives back what is
+// left. A price of 0 is refused as `NothingToPay`. A price above the balance is refused as
+// `TooLittle`, with the amount that is missing.
+//
+// Your task: the code is right, but one assert below is wrong. Correct it, then test both
+// refusals so that no broken version gets through.
+
+namespace testing2
+
+@derive(Copy, Eq, Show)
+enum Refused {
+    NothingToPay,
+    TooLittle { missing: u64 },
+}
+
+// `fail .NothingToPay` is short for `fail Refused.NothingToPay`: `fails` names the type.
+fn pay(balance: u64, price: u64) -> u64 fails { Refused } {
+    if price == 0 { fail .NothingToPay }
+    if price > balance { fail .TooLittle { missing: price - balance } }
+    balance - price
+}
+
+// --- Your tests ---
+
+test "paying from a card" {
+    assert pay(500, 200)? == 300
+    // The whole balance at once.
+    assert (pay(500, 500) ?? 999) == 999
+}

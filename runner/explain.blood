@@ -1,0 +1,142 @@
+/// What an error means, in the course's words: `course/explanations/NAME.md`.
+namespace learn.explain
+
+priv const MAX_SHORT_LINES: u64 = 7
+priv const MAX_COLUMNS: u64 = 95
+
+pub struct Explanation {
+    /// The diagnostic or trap code, or the name of a failure that has none.
+    pub name: str
+    /// False when the course has no file for it and `short` only says so.
+    pub known: bool
+    /// The three entries, ready to show.
+    pub short: str
+    /// The longer text, "" if none.
+    pub more: str
+    pub guide: str
+}
+
+/// A file's pieces, whether or not they are all there.
+priv struct Parts {
+    guide: str
+    short: str
+    more: str
+}
+
+/// The explanation of what exercise `i` just did; `.None` when there is nothing to explain.
+pub fn find(c: learn.course.Course, i: u64, o: learn.outcome.Outcome) -> Option<Explanation>
+    needs { std.sys.Fs } {
+    if o.key == "" { return .None }
+    if written(c, o.key) is .Some(found) { return .Some(found) }
+    .Some(unwritten(c, i, o.key))
+}
+
+/// `.None` for a missing or damaged file.
+priv fn written(c: learn.course.Course, name: str) -> Option<Explanation> needs { std.sys.Fs } {
+    let path = c.abs("course/explanations/$name.md")
+    let text: str = try {
+        learn.course.read_file(path)?
+    } catch {
+        learn.course.Error { .. } => return .None
+    }
+    let parts = split_parts(text)
+    if parts.guide == "" || !missing_entries(parts.short).is_empty() { return .None }
+    .Some(Explanation {
+        name: name.clone(),
+        known: true,
+        short: parts.short.clone(),
+        more: parts.more.clone(),
+        guide: parts.guide.clone(),
+    })
+}
+
+/// Says that nothing is written, and guesses nothing about what the name means.
+priv fn unwritten(c: learn.course.Course, i: u64, name: str) -> Explanation {
+    let short = "The course has no explanation for `$name` yet.\nBlood's message above is the best source; `blood guide traps` lists common ones."
+    Explanation {
+        name: name.clone(),
+        known: false,
+        short,
+        more: "",
+        guide: c.topics[c.exercises[i].topic].guide.clone(),
+    }
+}
+
+priv fn split_parts(text: str) -> Parts {
+    let guide = ""
+    let short: str = ""
+    let more: str = ""
+    let past = false
+    for line in text.lines() {
+        if past {
+            more.push(line)
+            more.push("\n")
+        } else if line.trim() == "---" {
+            past = true
+        } else if guide == "" && line.starts_with("guide:") {
+            let topic: str = line[6..].clone()
+            guide = topic.trim()
+        } else {
+            short.push(line.trim_end_view())
+            short.push("\n")
+        }
+    }
+    Parts { guide, short: short.trim(), more: more.trim() }
+}
+
+priv fn missing_entries(short: str) -> Vec<str> {
+    let missing: Vec<str> = []
+    for label in ["What:", "Why:", "Look for:"] {
+        let there = false
+        for line in short.lines() {
+            if line.starts_with(label) { there = true }
+        }
+        if !there { missing.push(label.clone()) }
+    }
+    missing
+}
+
+/// What is wrong with an explanation file, for `verify`.
+pub fn problems(text: str) -> Vec<str> {
+    let parts = split_parts(text)
+    let found: Vec<str> = []
+    if parts.guide == "" {
+        found.push("has no `guide:` line")
+    } else if !is_guide_topic(parts.guide) {
+        found.push("`${parts.guide}` is not a `blood guide` topic")
+    }
+    for label in missing_entries(parts.short) {
+        found.push("has no `$label` entry")
+    }
+    let lines = parts.short.lines()
+    if lines.len() > MAX_SHORT_LINES {
+        found.push("the short part has ${lines.len()} lines; the limit is $MAX_SHORT_LINES")
+    }
+    for line in lines {
+        if columns(line) > MAX_COLUMNS {
+            found.push("the short part has a line over $MAX_COLUMNS columns")
+            break
+        }
+    }
+    found
+}
+
+priv fn is_guide_topic(name: str) -> bool {
+    for topic in [
+        "overview", "std", "language", "ownership", "effects", "bytes", "packages", "concurrency",
+        "testing", "ui", "perf", "ffi", "style", "naming", "traps",
+    ] {
+        if name == topic { return true }
+    }
+    false
+}
+
+/// Characters, not bytes: the later bytes of a character don't count.
+priv fn columns(line: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..line.len() {
+        let c = line.byte(i)
+        if c < 128 || c >= 192 { n += 1 }
+    }
+    n
+}

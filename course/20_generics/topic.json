@@ -1,0 +1,9 @@
+{
+  "title": "Generics",
+  "guide": "language",
+  "exercises": [
+    { "name": "generics1", "concept": "a function for any type", "fails": "compile:type_mismatch" },
+    { "name": "generics2", "concept": "a generic struct", "fails": "compile:type_argument" },
+    { "name": "generics3", "concept": "bounds", "fails": "compile:trait_impl" }
+  ]
+}

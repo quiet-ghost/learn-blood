@@ -1,0 +1,294 @@
+// Text with meaning, turned into escape codes only at the very end.
+namespace learn.ui
+
+@derive(Copy, Eq, Show)
+pub enum Tone { Bad, Good, Wait, Info }
+
+/// What a run of text means; `paint` decides what that looks like.
+@derive(Copy, Eq, Show)
+pub enum Ink {
+    Plain,
+    Bold,
+    Faint,
+    Accent,
+    /// Inline code.
+    Code,
+    /// A `file:line:column` position.
+    Place,
+    Keyword,
+    /// A string literal.
+    Text,
+    Number,
+    Type,
+    Tone(Tone),
+    /// Bold in the tone's colour.
+    Strong(Tone),
+    /// Faint in the tone's colour.
+    Frame(Tone),
+    /// Bold, reversed, in the tone's colour.
+    Badge(Tone),
+    /// Bold, reversed, without colour.
+    KeyCap,
+}
+
+pub struct Span { pub text: str, pub ink: Ink }
+
+/// One row of the screen, before it is painted.
+pub struct Line { pub spans: Vec<Span> }
+
+// The drawn glyph, or what stands for it without UTF-8.
+priv fn either(s: learn.style.Style, drawn: str, ascii: str) -> str {
+    if s.unicode { drawn.clone() } else { ascii.clone() }
+}
+
+priv fn cut_mark(s: learn.style.Style) -> str { either(s, "›", ">") }
+
+pub fn Line.new() -> Line { Line { spans: [] } }
+
+pub fn Line.of(text: str, ink: Ink) -> Line {
+    let l = Line.new()
+    l.push(text, ink)
+    l
+}
+
+pub fn Line.push(mut l: Line, text: str, ink: Ink) {
+    // Copied byte for byte: a clone of a slice's holder would still look at it, and a line
+    // has to outlive the text it was made from.
+    let shown: str = ""
+    if has_controls(text) {
+        // A tab or an escape code would take other columns than the ones counted.
+        shown.push(learn.style.clean(text))
+    } else {
+        shown.push(text)
+    }
+    if shown.is_empty() { return }
+    let count = l.spans.len()
+    if count > 0 && l.spans[count - 1].ink == ink {
+        l.spans[count - 1].text.push(shown)
+    } else {
+        l.spans.push(Span { text: shown, ink })
+    }
+}
+
+pub fn Line.join(mut l: Line, other: Line) {
+    for span in other.spans { l.push(span.text, span.ink) }
+}
+
+pub fn Line.width(l: Line) -> u64 {
+    // Measured as one text: a selector may sit in another span than its character.
+    learn.style.text_width(l.text())
+}
+
+/// The text without styling.
+pub fn Line.text(l: Line) -> str {
+    let out: str = ""
+    for span in l.spans { out.push(span.text) }
+    out
+}
+
+// Bytes below space, DEL, and the C1 controls, which are 0xC2 0x80..0x9F.
+priv fn has_controls(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 32 || b == 127 { return true }
+        if b == 0xC2 && i + 1 < text.len() && text.byte(i + 1) < 0xA0 { return true }
+    }
+    false
+}
+
+// One character with its ink, so that rows can be broken across spans.
+@derive(Copy)
+priv struct Glyph { c: u32, ink: Ink }
+
+priv fn cells_of(l: Line) -> Vec<Glyph> {
+    let out: Vec<Glyph> = []
+    for span in l.spans {
+        for scalar in span.text.chars() {
+            let c: u32 = scalar
+            out.push(Glyph { c, ink: span.ink })
+        }
+    }
+    out
+}
+
+priv fn line_of(cells: [Glyph], from: u64, to: u64) -> Line {
+    let l = Line.new()
+    let run: str = ""
+    let ink: Ink = .Plain
+    for i in from..to {
+        if cells[i].ink != ink && !run.is_empty() {
+            l.push(run, ink)
+            run = ""
+        }
+        ink = cells[i].ink
+        std.text.push_scalar(mut run, cells[i].c)
+    }
+    l.push(run, ink)
+    l
+}
+
+// Where the longest run from `from` that fits `width` columns ends.
+priv fn fitting(cells: [Glyph], from: u64, width: u64) -> u64 {
+    let end = from
+    let used: u64 = 0
+    while end < cells.len() {
+        let next: u32 = if end + 1 < cells.len() { cells[end + 1].c } else { 0 }
+        let step = learn.style.cell_width(cells[end].c, next)
+        if used + step > width { break }
+        used += step
+        end += 1
+    }
+    end
+}
+
+// The last space after `from` and before `to` that follows a word, so indentation is
+// never a break.
+priv fn last_break(cells: [Glyph], from: u64, to: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    let word = false
+    for i in from..to {
+        if cells[i].c != ' ' {
+            word = true
+        } else if word {
+            found = .Some(i)
+        }
+    }
+    found
+}
+
+/// Breaks between words; later rows are indented by `hang`. A word longer than a row is
+/// cut. Always returns at least one row.
+pub fn wrap_line(l: Line, width: u64, hang: u64) -> Vec<Line> {
+    let cells = cells_of(l)
+    let limit: u64 = std.num.max(width, 1)
+    let rows: Vec<Line> = []
+    let at: u64 = 0
+    while true {
+        let indent: u64 = if rows.is_empty() { 0 } else { std.num.min(hang, limit - 1) }
+        let row = Line.of(std.text.repeat(" ", indent), .Plain)
+        let end = fitting(cells, at, limit - indent)
+        if end == cells.len() {
+            row.join(line_of(cells, at, end))
+            rows.push(row)
+            break
+        }
+        let cut = end
+        let at_word = cells[end].c == ' '
+        if !at_word {
+            if last_break(cells, at, end) is .Some(space) {
+                cut = space
+                at_word = true
+            }
+        }
+        // A character wider than the row still has to go somewhere.
+        if cut == at { cut = at + 1 }
+        let shown = cut
+        while shown > at && cells[shown - 1].c == ' ' { shown -= 1 }
+        row.join(line_of(cells, at, shown))
+        rows.push(row)
+        at = cut
+        if at_word {
+            while at < cells.len() && cells[at].c == ' ' { at += 1 }
+        }
+        if at >= cells.len() { break }
+    }
+    rows
+}
+
+/// Cuts at the column: code keeps its layout. Always returns at least one row.
+pub fn cut_line(l: Line, width: u64) -> Vec<Line> {
+    let cells = cells_of(l)
+    let rows: Vec<Line> = []
+    let at: u64 = 0
+    while true {
+        let end = fitting(cells, at, std.num.max(width, 1))
+        if end == at && at < cells.len() { end = at + 1 }
+        rows.push(line_of(cells, at, end))
+        at = end
+        if at >= cells.len() { break }
+    }
+    rows
+}
+
+/// One row of at most `width` columns, ending in the cut mark when something is missing.
+pub fn clip_line(l: Line, width: u64, s: learn.style.Style) -> Line {
+    if l.width() <= width { return l.clone() }
+    if width == 0 { return Line.new() }
+    let cells = cells_of(l)
+    // The mark takes one column.
+    let out = line_of(cells, 0, fitting(cells, 0, width - 1))
+    out.push(cut_mark(s), .Faint)
+    out
+}
+
+// What `l` adds after as many characters as `start` has, without the spaces in front.
+priv fn tail_after(l: Line, start: Line) -> Line {
+    let cells = cells_of(l)
+    let at: u64 = std.num.min<u64>(cells_of(start).len(), cells.len())
+    while at < cells.len() && cells[at].c == ' ' { at += 1 }
+    line_of(cells, at, cells.len())
+}
+
+/// Everything faint, for a result that is being checked again.
+pub fn faded(lines: Vec<Line>) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for line in lines { out.push(Line.of(line.text(), .Faint)) }
+    out
+}
+
+/// The row with its escape codes. Every styled run ends on the row.
+pub fn paint(l: Line, s: learn.style.Style) -> str {
+    if !s.color { return l.text() }
+    let out: str = ""
+    for span in l.spans {
+        let code = sgr(span.ink, s.depth)
+        if code.is_empty() {
+            out.push(span.text)
+        } else {
+            out.push("\x1b[")
+            out.push(code)
+            out.push("m")
+            out.push(span.text)
+            out.push("\x1b[0m")
+        }
+    }
+    out
+}
+
+// Only the eight plain colours: in some themes the bright ones are the background's.
+priv fn hue(tone: Tone) -> str {
+    match tone {
+        .Bad => "31",
+        .Good => "32",
+        .Wait => "33",
+        .Info => "34",
+    }
+}
+
+priv fn accent(depth: learn.style.Depth) -> str {
+    match depth {
+        .Full => "38;2;201;42;62",
+        .Indexed => "38;5;160",
+        .Sixteen => "31",
+    }
+}
+
+priv fn sgr(ink: Ink, depth: learn.style.Depth) -> str {
+    match ink {
+        .Plain => "",
+        .Bold => "1",
+        .Faint => "2",
+        .Accent => accent(depth),
+        .Code => "36",
+        .Place => "36",
+        .Keyword => "35",
+        .Text => "32",
+        .Number => "33",
+        .Type => "36",
+        .Tone(tone) => hue(tone),
+        .Strong(tone) => "1;${hue(tone)}",
+        .Frame(tone) => "2;${hue(tone)}",
+        .Badge(tone) => "1;7;${hue(tone)}",
+        .KeyCap => "1;7",
+    }
+}

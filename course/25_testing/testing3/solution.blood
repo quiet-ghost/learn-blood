@@ -1,0 +1,41 @@
+// testing3: One test, many inputs
+//
+// A test that takes `(seed: u64)` runs eight times, with the seed 0, 1, 2 and so on up to 7.
+// You build the inputs from the seed:
+//     test "doubling" (seed: u64) {
+//         let n = seed * 31
+//         assert double(n) == n + n
+//     }
+// The inputs differ from seed to seed, so you cannot assert one fixed answer. Assert what
+// must be true of every answer. That reaches cases you would not pick by hand: a bill that
+// divides evenly can never show a lost cent. A failing run is reported with its seed.
+//
+// Your task: a bill is split into whole cents, and no two shares differ by more than 1.
+// Fill in the holes so that these eight bills catch every broken version.
+
+namespace testing3
+
+fn split_bill(cents: u64, people: u64) -> Vec<u64> {
+    let share = cents / people
+    let left_over = cents % people
+    [share + (if i < left_over { 1 } else { 0 }) for i in 0..people]
+}
+
+// --- Your test ---
+
+test "a bill split fairly" (seed: u64) {
+    let cents = seed * 137 + 100
+    let people = seed % 4 + 2
+
+    let total: u64 = 0
+    let smallest = cents
+    let largest: u64 = 0
+    for share in split_bill(cents, people) {
+        total += share
+        if share < smallest { smallest = share }
+        if share > largest { largest = share }
+    }
+
+    assert total == cents
+    assert largest - smallest <= 1
+}

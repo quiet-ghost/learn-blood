@@ -1,0 +1,37 @@
+// functions2: Which value is returned
+//
+// A function's result is the last expression in its body. To finish sooner, write `return`,
+// which settles a special case at once so that the rest of the body need not think about it:
+//     fn shortfall(stock: u64, wanted: u64) -> u64 {
+//         if stock >= wanted {
+//             return 0
+//         }
+//         wanted - stock
+//     }
+// `if` runs its block only when the condition is true. `return 0` leaves the function at once
+// with 0 as the result. An `if` with no `else`, like this one, has no value of its own: it
+// gives `()`, which means "nothing", so a number left at the end of its block is refused.
+//
+// Your task: a shop delivers free when the order comes to 50 or more. Otherwise the fee is 3,
+// plus 2 for every kilometre. Get `delivery_fee` accepted.
+
+namespace functions2
+
+fn delivery_fee(order: u64, distance: u64) -> u64 {
+    if order >= 50 {
+        return 0
+    }
+    3 + distance * 2
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "small orders pay by distance" {
+    assert delivery_fee(20, 0) == 3
+    assert delivery_fee(49, 4) == 11
+}
+
+test "large orders are delivered free" {
+    assert delivery_fee(50, 4) == 0
+    assert delivery_fee(120, 30) == 0
+}

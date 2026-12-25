@@ -1,0 +1,132 @@
+/// What an explanation must not hold: a version, or a name that an exercise declares.
+namespace learn.verify
+
+/// A name an exercise declares.
+priv struct Declared {
+    name: str
+    exercise: str
+}
+
+priv fn explanation_problems(c: learn.course.Course, mut found: Vec<str>)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    let taken = exercise_names(c)
+    for name in explanation_names(c)? {
+        let shown = "course/explanations/$name.md"
+        let text = learn.course.read_file(c.abs(shown))?
+        for problem in learn.explain.problems(text) {
+            found.push("$shown: $problem")
+        }
+        if named_version(text) is .Some(version) {
+            found.push("$shown: names the version $version; an explanation must not name one")
+        }
+        borrowed_names(shown, text, taken, mut found)
+    }
+}
+
+/// An example that reuses a name of the course reads like part of that exercise.
+priv fn borrowed_names(shown: str, text: str, taken: Vec<Declared>, mut found: Vec<str>) {
+    let seen: Vec<str> = []
+    for code in code_in(text) {
+        for name in declared_names(code) {
+            if seen.contains(name) { continue }
+            seen.push(name.clone())
+            for other in taken {
+                if other.name == name {
+                    found.push("$shown declares `$name`, which ${other.exercise} also declares")
+                    break
+                }
+            }
+        }
+    }
+}
+
+/// What the starters and solutions declare, in course order.
+priv fn exercise_names(c: learn.course.Course) -> Vec<Declared> needs { std.sys.Fs } {
+    let all: Vec<Declared> = []
+    for i in 0..c.exercises.len() {
+        for which in ["starter", "solution"] {
+            // A part that can't be read is reported with its exercise.
+            let files: Vec<learn.workdir.File> = try {
+                learn.workdir.files_from(c, i, which)?
+            } catch {
+                learn.course.Error { .. } => continue
+            }
+            for file in files {
+                if !file.name.ends_with(".blood") { continue }
+                for name in declared_names(file.text) {
+                    all.push(Declared { name: name.clone(), exercise: c.exercises[i].name.clone() })
+                }
+            }
+        }
+    }
+    all
+}
+
+/// The parts of an explanation that are Blood: indented and fenced lines, and what the
+/// prose puts between backticks or quotes.
+priv fn code_in(text: str) -> Vec<str> {
+    let code: Vec<str> = []
+    let fenced = false
+    for line in text.lines() {
+        if line.starts_with("```") {
+            fenced = !fenced
+        } else if fenced || line.starts_with("    ") {
+            code.push(line.clone())
+        } else {
+            for quote in ["`", "\""] {
+                let parts = line.split(quote)
+                for i in 0..parts.len() {
+                    if i % 2 == 1 { code.push(parts[i].clone()) }
+                }
+            }
+        }
+    }
+    code
+}
+
+/// The names declared in a piece of Blood, each part of a dotted one. Names that any
+/// program may use are left out.
+priv fn declared_names(code: str) -> Vec<str> {
+    let kinds: Vec<str> = ["fn", "struct", "enum", "type", "service", "trait", "const", "layer"]
+    let common: Vec<str> = ["main", "new", "std", "eq", "cmp", "show"]
+    let words = learn.check.tokens(code)
+    let names: Vec<str> = []
+    for i in 0..words.len() {
+        if !kinds.contains(words[i]) { continue }
+        let at = i + 1
+        while at < words.len() && is_name(words[at]) {
+            if words[at].len() > 1 && !common.contains(words[at]) { names.push(words[at].clone()) }
+            if at + 1 >= words.len() || words[at + 1] != "." { break }
+            at += 2
+        }
+    }
+    names
+}
+
+priv fn is_name(token: str) -> bool {
+    let c = token.byte(0)
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+
+/// The first version number in the text: three numbers joined by dots.
+priv fn named_version(text: str) -> Option<str> {
+    let at: u64 = 0
+    while at < text.len() {
+        let end = at
+        while end < text.len() && is_version_byte(text.byte(end)) { end += 1 }
+        if end > at {
+            let run: str = text[at..end].clone()
+            let numbers: Vec<str> = []
+            for part in run.split(".") {
+                if part != "" { numbers.push(part.clone()) }
+            }
+            if numbers.len() == 3 && !run.contains("..") { return .Some(std.text.join(numbers, ".")) }
+        }
+        at = end + 1
+    }
+    .None
+}
+
+priv fn is_version_byte(c: u8) -> bool {
+    (c >= '0' && c <= '9') || c == '.'
+}

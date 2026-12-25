@@ -1,0 +1,26 @@
+{
+  "title": "Options",
+  "guide": "language",
+  "exercises": [
+    {
+      "name": "options1",
+      "concept": "Some and None",
+      "fails": "compile:type_mismatch"
+    },
+    {
+      "name": "options2",
+      "concept": "?? and is",
+      "fails": "compile:type_mismatch"
+    },
+    {
+      "name": "options3",
+      "concept": "let ... else",
+      "fails": "compile:refutable_let"
+    },
+    {
+      "name": "options4",
+      "concept": "? on an Option",
+      "fails": "compile:typed_hole"
+    }
+  ]
+}

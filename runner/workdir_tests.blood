@@ -1,0 +1,118 @@
+namespace learn.workdir
+
+priv fn tiny() -> learn.course.Course needs { std.sys.Fs } fails { learn.course.Error } {
+    learn.course.write_tiny_course("/p")?
+    let c = learn.course.load("/p")?
+    let _ = sync(c)?
+    c
+}
+
+priv fn text_at(path: str) -> str needs { std.sys.Fs } fails { learn.course.Error } {
+    learn.course.read_file(path)?
+}
+
+test "sync creates every file once and never overwrites the learner's" {
+    provide { std.sys.MemFs } {
+        learn.course.write_tiny_course("/p")?
+        let c = learn.course.load("/p")?
+        // one, add and two have a source and a manifest; many has two sources and a manifest.
+        assert sync(c)? == 9
+        assert sync(c)? == 0
+        let path = "/p/exercises/01_basics/one1/one1.blood"
+        learn.course.write_file(path, "my work\n")?
+        assert sync(c)? == 0
+        assert text_at(path)? == "my work\n"
+        assert text_at("/p/exercises/02_more/many1/package.blood")?.contains("toolchain: \"0.0.23\"")
+    }
+}
+
+test "sync refreshes an old pin but leaves an edited manifest" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let path = "/p/exercises/01_basics/one1/package.blood"
+        let fresh = text_at(path)?
+        learn.course.write_file(path, learn.course.with_pin(fresh, "0.0.1"))?
+        let _ = sync(c)?
+        assert text_at(path)? == fresh
+        let edited = "Package { name: \"one1\", toolchain: \"0.0.1\" }\n"
+        learn.course.write_file(path, edited)?
+        let _ = sync(c)?
+        assert text_at(path)? == edited
+    }
+}
+
+test "reset puts every file of one exercise back" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let mine = "/p/exercises/01_basics/one1/one1.blood"
+        let other = "/p/exercises/01_basics/two1/two1.blood"
+        learn.course.write_file(mine, "broken\n")?
+        learn.course.write_file(other, "keep\n")?
+        reset(c, 0)?
+        assert text_at(mine)? == text_at("/p/course/01_basics/one1/starter.blood")?
+        assert text_at(other)? == "keep\n"
+    }
+}
+
+test "a snapshot sees a save with the same text and a missing file" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let path = "/p/exercises/01_basics/one1/one1.blood"
+        let before = snapshot(c, 0)
+        assert before == snapshot(c, 0)
+        assert before.is_complete()
+        learn.course.write_file(path, text_at(path)?)?
+        let after = snapshot(c, 0)
+        assert after != before
+        assert after.text("one1.blood") == before.text("one1.blood")
+        std.sys.Fs.remove(path)?
+        let gone = snapshot(c, 0)
+        assert !gone.is_complete()
+        assert gone.missing() == .Some("one1.blood")
+    }
+}
+
+test "a snapshot of several files holds each the learner may edit" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let snap = snapshot(c, 3)
+        assert snap.files.len() == 3
+        assert snap.is_complete()
+    }
+}
+
+test "a workspace gets no package manifest of its own" {
+    provide { std.sys.MemFs } {
+        learn.course.write_tiny_course("/p")?
+        let source = "/p/course/02_more/many1/starter"
+        std.sys.Fs.remove("$source/package.blood")?
+        learn.course.write_file("$source/workspace.blood", "Workspace {\n    toolchain: \"{{toolchain}}\"\n}\n")?
+        let c = learn.course.load("/p")?
+        let _ = sync(c)?
+        let dir = "/p/exercises/02_more/many1"
+        assert learn.course.path_exists("$dir/workspace.blood")?
+        assert !learn.course.path_exists("$dir/package.blood")?
+        assert !has_file(pristine(c, 3)?, "package.blood")
+    }
+}
+
+test "manifests at any depth get the pin, and only the pin changes in the learner's" {
+    provide { std.sys.MemFs } {
+        learn.course.write_tiny_course("/p")?
+        for which in ["starter", "solution"] {
+            let source = "/p/course/02_more/many1/$which"
+            learn.course.write_file("$source/workspace.blood", "Workspace {\n    toolchain: \"{{toolchain}}\"\n}\n")?
+            learn.course.write_file("$source/app/package.blood", "Package { name: \"app\", toolchain: \"{{toolchain}}\" }\n")?
+        }
+        let c = learn.course.load("/p")?
+        let _ = sync(c)?
+        let dir = "/p/exercises/02_more/many1"
+        assert text_at("$dir/workspace.blood")? == "Workspace {\n    toolchain: \"0.0.23\"\n}\n"
+        assert text_at("$dir/app/package.blood")?.contains("toolchain: \"0.0.23\"")
+        learn.course.write_file("$dir/workspace.blood", "// mine\nWorkspace {\n    toolchain: \"{{toolchain}}\"\n}\n")?
+        learn.course.write_file("$dir/app/package.blood", "Package { name: \"app\", caps: [], toolchain: \"0.0.1\" }\n")?
+        assert sync(c)? == 0
+        assert text_at("$dir/workspace.blood")? == "// mine\nWorkspace {\n    toolchain: \"0.0.23\"\n}\n"
+        assert text_at("$dir/app/package.blood")? == "Package { name: \"app\", caps: [], toolchain: \"0.0.23\" }\n"
+    }
+}

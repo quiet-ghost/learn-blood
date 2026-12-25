@@ -1,0 +1,49 @@
+// numbers4: What happens at the limit
+//
+// A plain `+` traps when its result doesn't fit. Sometimes reaching a limit is normal, though,
+// and only you know what should happen there, so you say it:
+//     n.wrapping_add(1)          past the largest value of its type, start again from 0
+//     n.saturating_add(step)     stay at the largest value of its type
+//     std.num.clamp(n, 1, 6)     keep `n` between 1 and 6, both included
+// `std.num.clamp` is a function from Blood's standard library, written with its full name.
+//
+// Your task: fill in the three holes for a music player.
+//   - Every song played gets the next one-byte number, and after 255 comes 0.
+//   - Turning the volume up goes no higher than 255.
+//   - The sleep timer is the number of minutes asked for, but at least 5 and at most 90.
+
+namespace numbers4
+
+fn next_play_number(previous: u8) -> u8 {
+    previous.wrapping_add(1)
+}
+
+fn volume_up(volume: u8, step: u8) -> u8 {
+    volume.saturating_add(step)
+}
+
+fn sleep_minutes(requested: u64) -> u64 {
+    std.num.clamp(requested, 5, 90)
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "play numbers go round" {
+    assert next_play_number(0) == 1
+    assert next_play_number(41) == 42
+    assert next_play_number(255) == 0
+}
+
+test "the volume stops at the top" {
+    assert volume_up(100, 20) == 120
+    assert volume_up(250, 10) == 255
+    assert volume_up(255, 1) == 255
+}
+
+test "the sleep timer stays in range" {
+    assert sleep_minutes(30) == 30
+    assert sleep_minutes(0) == 5
+    assert sleep_minutes(5) == 5
+    assert sleep_minutes(90) == 90
+    assert sleep_minutes(600) == 90
+}

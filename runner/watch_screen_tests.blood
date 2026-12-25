@@ -1,0 +1,214 @@
+namespace learn.watch
+
+priv const PATH: str = "exercises/06_loops/loops1/loops1.blood"
+
+priv fn sample_view(status: Status) -> View {
+    let crumbs: Vec<learn.ui.Crumb> = []
+    let topic = learn.ui.Line.of("Loops", .Plain)
+    crumbs.push(learn.ui.Crumb { full: topic.clone(), short: topic })
+    let lesson: Vec<str> = ["Lesson: exercises/06_loops/README.md", "Docs: blood guide language"]
+    View {
+        crumbs,
+        done: 17,
+        total: 114,
+        status: status.clone(),
+        path: PATH,
+        shown: nothing_shown(),
+        faded: false,
+        hint: "",
+        question: "",
+        manual: false,
+        passed: false,
+        lesson,
+        notice: "",
+    }
+}
+
+priv fn failing_view() -> View {
+    let v = sample_view(stands("NOT SOLVED", .Bad, "Blood does not accept this code yet."))
+    v.shown.output = "typed_hole: $$h0 : u64\n  borrow minutes : u64\n  borrow seconds : u64"
+    v.shown.why = .Some(learn.explain.Explanation {
+        name: "typed_hole",
+        known: true,
+        short: "What: the code still has a blank to fill in.\nWhy: a blank is not a value.\nLook for: the type after the colon.",
+        more: "More about holes.",
+        guide: "language",
+    })
+    v
+}
+
+priv fn passed_view() -> View {
+    let v = sample_view(stands("SOLVED", .Good, "All 4 tests pass."))
+    v.shown.learned = "The end of a range `a..b` is left out. 日本 is wide, 日本日本日本."
+    v.shown.compare = "course/06_loops/loops1/solution.blood"
+    v.shown.complete = "Loops, 4 of 4 solved. 24 topics to go."
+    v.shown.following = .Some(Following { topic: "Strings", name: "strings1", concept: "text and views" })
+    v.passed = true
+    v
+}
+
+priv fn asking_view() -> View {
+    let v = failing_view()
+    v.question = "loops1"
+    v
+}
+
+priv fn hinted_view() -> View {
+    let v = failing_view()
+    v.hint = "Count from zero.\n\nThe range `0..5` stops before 5."
+    v.manual = true
+    v.notice = "Still checking. Press w again when it is done."
+    v
+}
+
+priv fn all_views() -> Vec<View> {
+    let views: Vec<View> = []
+    views.push(failing_view())
+    views.push(passed_view())
+    views.push(asking_view())
+    views.push(hinted_view())
+    views
+}
+
+priv fn fancy(color: bool) -> learn.style.Style {
+    learn.style.Style { color, unicode: true }
+}
+
+priv fn check_fits(v: View, style: learn.style.Style) {
+    for cols in [40u64, 60, 80, 120, 200] {
+        for rows in [10u64, 15, 24, 50] {
+            let out = screen(v, style, cols, rows)
+            assert out.len() == rows
+            for line in out { assert learn.style.text_width(learn.style.clean(line)) <= cols }
+            let all: str = std.text.join(out, "\n")
+            let seen: str = learn.style.clean(std.text.join(out, " "))
+            assert seen.contains(v.status.word)
+            assert all.contains(v.path)
+            assert seen.contains("reset")
+            if v.question.is_empty() {
+                assert seen.contains("quit")
+            } else {
+                assert seen.contains("keep my work")
+            }
+        }
+    }
+}
+
+test "every screen fits every window and keeps the status, the path and the keys" {
+    for v in all_views() {
+        check_fits(v, learn.style.Style { color: false })
+        check_fits(v, fancy(false))
+        check_fits(v, fancy(true))
+    }
+}
+
+test "without colour there are no escape codes, and without UTF-8 only ASCII" {
+    for v in all_views() {
+        for line in screen(v, fancy(false), 80, 24) { assert !line.contains("\x1b") }
+    }
+    let v = failing_view()
+    v.hint = "Count from zero."
+    for line in screen(v, learn.style.Style { color: false }, 80, 50) {
+        for i in 0..line.len() { assert line.byte(i) < 128 }
+    }
+}
+
+test "wide characters don't push a card's border" {
+    let out = screen(passed_view(), fancy(false), 60, 50)
+    let widths: Vec<u64> = []
+    for line in out {
+        let row: str = line.trim()
+        if row.starts_with("╭") || row.starts_with("│") || row.starts_with("╰") {
+            widths.push(learn.style.text_width(row))
+        }
+    }
+    assert widths.len() > 2
+    for width in widths { assert width == widths[0] }
+}
+
+test "a failure is explained below the output, a pass shows the way on" {
+    let plain = learn.style.Style { color: false }
+    let failing: str = std.text.join(screen(failing_view(), plain, 100, 30), "\n")
+    assert failing.contains("What this means: typed_hole")
+    assert failing.contains("borrow seconds : u64")
+    assert failing.contains("Lesson: exercises/06_loops/README.md")
+    assert failing.contains("w why")
+    assert !failing.contains("n next")
+    let passed: str = std.text.join(screen(passed_view(), plain, 100, 30), "\n")
+    assert passed.contains("What you just learned")
+    assert passed.contains("Compare with course/06_loops/loops1/solution.blood")
+    assert passed.contains("Topic complete")
+    assert passed.contains("Next topic: Strings")
+    assert passed.contains("n next")
+    assert !passed.contains("w why")
+}
+
+test "a short window keeps one row of the explanation" {
+    let out: str = std.text.join(screen(failing_view(), learn.style.Style { color: false }, 80, 12), "\n")
+    assert out.contains("what typed_hole means")
+    assert !out.contains("Look for")
+}
+
+test "the reset question replaces everything below the path" {
+    let out: str = std.text.join(screen(asking_view(), learn.style.Style { color: false }, 100, 30), "\n")
+    assert out.contains("Reset loops1?")
+    assert out.contains("any other key")
+    assert !out.contains("typed_hole")
+    assert !out.contains("Lesson:")
+}
+
+test "manual mode says that saves are not checked" {
+    let v = sample_view(stands("CHECKING", .Wait, "Checking your last save."))
+    let out: str = std.text.join(screen(v, learn.style.Style { color: false }, 100, 30), "\n")
+    assert !out.contains("saving does not check")
+    v.manual = true
+    let manual: str = std.text.join(screen(v, learn.style.Style { color: false }, 100, 30), "\n")
+    assert manual.contains("saving does not check")
+}
+
+test "a long output takes every row that is free" {
+    let v = failing_view()
+    let said: Vec<str> = []
+    for i in 0..30 { said.push("line $i") }
+    v.shown.output = std.text.join(said, "\n")
+    let style = fancy(false)
+    for rows in 10u64..36 {
+        let f = learn.ui.frame_for(80, rows)
+        let space = rows - f.top
+        assert compose(parts_of(v, f, style), space).height() == space
+        assert std.text.join(screen(v, style, 80, rows), "\n").contains("more lines.")
+    }
+}
+
+test "the keys are two rows, the exercise's above the others" {
+    let out = screen(failing_view(), learn.style.Style { color: false }, 80, 30)
+    assert out[out.len() - 2].trim().starts_with("h hint")
+    assert out[out.len() - 1].trim().starts_with("l list")
+}
+
+priv fn invites(v: View) -> bool {
+    for row in key_rows(v, 80, fancy(true)) {
+        for span in row.spans {
+            if span.ink is .Strong(.Good) { return true }
+        }
+    }
+    false
+}
+
+test "n stays during a recheck but only invites after a current pass" {
+    let v = passed_view()
+    assert invites(v)
+    v.faded = true
+    assert !invites(v)
+    let out: str = std.text.join(screen(v, learn.style.Style { color: false }, 100, 30), "\n")
+    assert out.contains("n next")
+}
+
+test "w is offered only with an explanation, and no key moves without it" {
+    let v = failing_view()
+    let offered: str = key_rows(v, 80, fancy(false))[0].text()
+    v.shown.why = .None
+    let bare: str = key_rows(v, 80, fancy(false))[0].text()
+    assert offered.contains("w why")
+    assert bare == offered.replace("w why", "     ")
+}

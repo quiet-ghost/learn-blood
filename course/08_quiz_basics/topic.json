@@ -1,0 +1,11 @@
+{
+  "title": "Quiz: the basics",
+  "guide": "language",
+  "exercises": [
+    {
+      "name": "quiz1",
+      "concept": "everything so far",
+      "fails": "compile:type_mismatch"
+    }
+  ]
+}

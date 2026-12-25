@@ -1,0 +1,54 @@
+// testing4: Property tests
+//
+// You pick the inputs of an ordinary test, so it only meets cases you thought of. A property
+// test makes up many inputs and checks a rule that must hold for all of them:
+//     verify.property(seed: 3, trials: 100) { mut t =>
+//         let n = t.pick(1000)      a number below 1000
+//         n * 2 >= n                the rule: true when all is well
+//     }
+// `t.vec(8) { mut t => t.pick(5) }` makes a list of up to 8 numbers below 5. When the rule
+// breaks, Blood shrinks the input to a small one that still breaks it, and `t.show("n", n)`
+// puts that input in the message, after `trace:`. `verify` is a package used by this exercise.
+//
+// Your task: the examples pass and the property does not. Fix `distinct`.
+
+namespace testing4
+
+// The different numbers in `xs`, each one once, in the order they first appear.
+fn distinct(xs: [u64]) -> Vec<u64> {
+    let kept: Vec<u64> = []
+    for x in xs {
+        if kept.len() == 0 || kept[kept.len() - 1] != x {
+            kept.push(x)
+        }
+    }
+    kept
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+// True when every number of `xs` is in `out` exactly once.
+fn each_once(xs: [u64], out: [u64]) -> bool {
+    for x in xs {
+        let times: u64 = 0
+        for y in out {
+            if y == x { times += 1 }
+        }
+        if times != 1 { return false }
+    }
+    true
+}
+
+test "a few examples" {
+    assert distinct([1, 1, 2, 3, 3]) == [1, 2, 3]
+    assert distinct([7]) == [7]
+    assert distinct([]) == []
+}
+
+test "each number once, whatever the list" {
+    verify.property(seed: 5, trials: 200) { mut t =>
+        let xs = t.vec(8) { mut t => t.pick(5) }
+        t.show("xs", xs)
+        each_once(xs, distinct(xs))
+    }
+}

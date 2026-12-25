@@ -1,0 +1,48 @@
+// concurrency2: Waiting for all of them
+//
+// Often several answers are needed and none depends on another, so there is no reason to fetch
+// them one after the other. `all { .. }` runs each of its comma-separated arms as a task,
+// waits for every one, and gives a tuple with the results in the order the arms are written:
+//     let (name, age) = all { look_up_name(), look_up_age() }
+// There are no handles to join, so none can be forgotten. An arm that calls something that can
+// fail needs `?` after the call. When one arm fails there is no complete answer to give, so
+// `all` cancels the others and passes that failure on to the caller.
+//
+// Your task: a greenhouse panel shows the temperature and the humidity of a room. Replace the
+// hole so that the two sensors are read with `all`.
+
+namespace concurrency2
+
+@derive(Copy, Eq, Show)
+struct NoSuchRoom { room: u64 }
+
+fn temperature(room: u64) -> u64 fails { NoSuchRoom } {
+    if room == 1 { 19 } else if room == 2 { 23 } else { fail NoSuchRoom { room } }
+}
+
+fn humidity(room: u64) -> u64 fails { NoSuchRoom } {
+    if room == 1 { 40 } else if room == 2 { 55 } else { fail NoSuchRoom { room } }
+}
+
+fn report(room: u64) -> str needs { std.tasks.Tasks } fails { NoSuchRoom } {
+    let (degrees, percent) = all {
+        temperature(room)?,
+        humidity(room)?,
+    }
+    "$degrees C, $percent% humidity"
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "both readings, each in its place" {
+    provide { std.tasks.Tasks.Deterministic } {
+        assert (report(1) ?? "failed") == "19 C, 40% humidity"
+        assert (report(2) ?? "failed") == "23 C, 55% humidity"
+    }
+}
+
+test "an unknown room is a failure" {
+    provide { std.tasks.Tasks.Deterministic } {
+        assert (report(9) ?? "no such room") == "no such room"
+    }
+}

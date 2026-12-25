@@ -1,0 +1,240 @@
+namespace learn.check
+
+priv const CODE: str = "// add1: t\nnamespace add1\n\nfn add(a: u64, b: u64) -> u64 { a + b }\n\ntest \"adds\" {\n    assert add(1, 2) == 1 + 2\n    let a = 1\n    let b = 2\n    assert a + b == 3\n}\n"
+
+priv fn code_file(text: str) -> learn.workdir.File {
+    learn.workdir.File { name: "add1.blood", text: text.clone(), learner: true }
+}
+
+priv fn swap_plus() -> learn.course.Mutant {
+    learn.course.Mutant { find: "a + b", replace: "a - b", say: "add subtracts instead" }
+}
+
+priv fn plan_with(mutants: Vec<learn.course.Mutant>) -> Plan {
+    Plan {
+        slot: Slot.under("/s"),
+        files: [code_file(CODE)],
+        context: learn.outcome.Context { name: "add1", dir: "exercises/t/add1", toolchain: "0.0.23", files: [] },
+        mutants: mutants.clone(),
+        rules: [],
+        tests_changed: false,
+        passed: .None,
+        mutant: 0,
+        asked: .None,
+    }
+}
+
+priv fn outcome_of(kind: learn.outcome.Kind) -> learn.outcome.Outcome {
+    learn.outcome.Outcome.new(kind, "")
+}
+
+priv fn starter_text() -> str {
+    "namespace x\n\nfn f() -> u64 { 0 }\n\n// --- Tests: keep them. ---\n\ntest \"f is one\" {\n    assert f() == 1\n}\n"
+}
+
+priv fn snapshot_of(text: str) -> learn.workdir.Snapshot {
+    let seen = learn.workdir.Seen { name: "add1.blood", text: .Some(text.clone()), len: 0, modified: 0, inode: 0 }
+    learn.workdir.Snapshot { files: [seen] }
+}
+
+test "a mutant changes the code and not the learner's tests" {
+    let changed = mutate([code_file(CODE)], swap_plus())
+    let .Some(files) = changed else {
+        assert false
+        return
+    }
+    assert files[0].text.contains("fn add(a: u64, b: u64) -> u64 { a - b }")
+    assert files[0].text.contains("assert a + b == 3")
+}
+
+test "a mutant needs its code exactly once" {
+    assert mutate([code_file("fn add() { }\n")], swap_plus()) is .None
+    assert mutate([code_file("x = a + b\ny = a + b\n")], swap_plus()) is .None
+}
+
+test "a one-line test does not hide the code after it" {
+    assert code_matches("test \"q\" { assert a + b == 0 }\nfn g() { a + b }\n", "a + b").len() == 1
+}
+
+test "trailing spaces and blank lines under the marker do not count" {
+    let tidy = below_marker("x\n// --- Tests: keep ---\ntest \"a\" {\n}\n")
+    assert tidy == below_marker("y\n// --- Tests: keep ---\ntest \"a\" {   \n}\n\n\n")
+    assert tidy != below_marker("x\n// --- Tests: keep ---\ntest \"b\" {\n}\n")
+    assert below_marker("no marker\n") == .None
+}
+
+test "editing or removing the course's tests is noticed, editing the code is not" {
+    let starter: Vec<learn.workdir.File> = [code_file(starter_text())]
+    let solved = starter_text().replace("{ 0 }", "{ 1 }")
+    assert !tests_differ(starter, snapshot_of(solved), false)
+    assert tests_differ(starter, snapshot_of(solved.replace("== 1", "== f()")), false)
+    assert tests_differ(starter, snapshot_of("namespace x\n\nfn f() -> u64 { 1 }\n"), false)
+    assert tests_differ(starter, snapshot_of("namespace x\n"), true)
+}
+
+test "a mutant the tests miss keeps the exercise open" {
+    let plan = plan_with([swap_plus()])
+    match next_step(mut plan, outcome_of(.Passed)) {
+        .Again { files } => assert files[0].text.contains("{ a - b }"),
+        .Finished { .. } => assert false,
+    }
+    match next_step(mut plan, outcome_of(.Passed)) {
+        .Finished { result } => {
+            assert result.kind == .MutantSurvived
+            assert result.text.contains("add subtracts instead")
+        }
+        .Again { .. } => assert false,
+    }
+}
+
+test "tests that catch every mutant pass" {
+    let plan = plan_with([swap_plus()])
+    let _ = next_step(mut plan, outcome_of(.Passed))
+    match next_step(mut plan, outcome_of(.Test)) {
+        .Finished { result } => assert result.kind == .Passed,
+        .Again { .. } => assert false,
+    }
+}
+
+test "a comment quoting the code does not make a mutant match twice" {
+    let source = "// so a + b is the sum\nfn add(a: u64, b: u64) -> u64 { a + b } // a + b\n"
+    let .Some(files) = mutate([code_file(source)], swap_plus()) else {
+        assert false
+        return
+    }
+    assert files[0].text == source.replace("{ a + b }", "{ a - b }")
+}
+
+test "comments are blanked and strings are left alone" {
+    assert blank_comments("a // b\nc /// d") == "a     \nc      "
+    let strings = [
+        "\"http://x\" + 1",
+        "\"a \\\" // b\"",
+        "\"$${f(\"}//\")} // in\"",
+        "r#\"say \"//\" here\"#",
+        "\"\"\"\n  \" // text\n  \"\"\"",
+    ]
+    for text in strings {
+        assert blank_comments(text) == text
+    }
+    assert blank_comments("let q = '\"' // x") == "let q = '\"'     "
+    assert blank_comments("let q = '\\'' // x") == "let q = '\\''     "
+    assert blank_comments("\"$$$${\" // x") == "\"$$$${\"     "
+}
+
+test "rules look past comments and spacing" {
+    let rules: Vec<learn.course.Rule> = [
+        learn.course.Rule { must: "priv level: u64", must_not: "", say: "keep it private" },
+        learn.course.Rule { must: "", must_not: ".clone()", say: "no copy" },
+    ]
+    assert broken_rule([code_file("struct S {\n    priv   level:\tu64 // not .clone()\n}\n")], rules) is .None
+    assert broken_rule([code_file("// priv level: u64\nlevel: u64\n")], rules) == .Some("keep it private")
+    assert broken_rule([code_file("priv level: u64\nx.clone()\n")], rules) == .Some("no copy")
+}
+
+/// Whether a rule finds its text in this source.
+priv fn rule_finds(source: str, text: str) -> bool {
+    let rule = learn.course.Rule { must: "", must_not: text.clone(), say: "found" }
+    broken_rule([code_file(source)], [rule]) is .Some(_)
+}
+
+test "a rule does not depend on spacing" {
+    assert rule_finds("fn last(s: str)->view str { s }\n", "-> view str")
+    assert rule_finds("struct S { priv level:u64 }\n", "priv level: u64")
+    assert rule_finds("let b = x . clone ()\n", ".clone()")
+    assert rule_finds("let b = x\n    .clone( )\n", ".clone()")
+    assert rule_finds("let v: Vec<Vec<u8>> = []\n", "Vec<u8>")
+}
+
+test "a rule matches whole words and whole operators" {
+    assert !rule_finds("private level: u64\n", "priv")
+    assert !rule_finds("priv level: u640\n", "priv level: u64")
+    assert !rule_finds("x.cloned()\n", ".clone")
+    assert !rule_finds("fn f() - > u64\n", "-> u64")
+    assert !rule_finds("if a == b { }\n", "a =")
+    assert !rule_finds("for i in 0..=5 { }\n", "0..5")
+}
+
+test "a rule is found at the start and the end of a file" {
+    assert rule_finds("priv level: u64", "priv level: u64")
+    assert rule_finds("x.clone()\nfn f() { }\n", "x.clone()")
+    assert rule_finds("fn f() { }\nx.clone()", "x.clone()")
+    assert !rule_finds("", ".clone()")
+}
+
+test "a rule passes over comments and the text of strings" {
+    assert !rule_finds("// x.clone()\nlet n = 1 /// x.clone()\n", ".clone()")
+    assert !rule_finds("let s = \"x.clone()\"\n", ".clone()")
+    assert !rule_finds("let s = r#\"x.clone()\"#\n", ".clone()")
+    assert !rule_finds("let s = \"\"\"\n    x.clone()\n    \"\"\"\n", ".clone()")
+    assert !rule_finds("let s = \"$$$${x.clone()}\"\n", ".clone()")
+    assert rule_finds("let s = \"a -> b\"\n", "\"a -> b\"")
+    assert !rule_finds("let s = \"a->b\"\n", "\"a -> b\"")
+}
+
+test "a rule sees the code inside a string's hole" {
+    assert rule_finds("let s = \"name: $${x . clone()}!\"\n", ".clone()")
+    assert rule_finds("let s = \"$${f(\"$${x.clone()}\")}\"\n", ".clone()")
+}
+
+test "a broken rule keeps the exercise open before any mutant runs" {
+    let plan = plan_with([swap_plus()])
+    plan.rules = [learn.course.Rule { must: "", must_not: "a + b", say: "do it another way" }]
+    match next_step(mut plan, outcome_of(.Passed)) {
+        .Finished { result } => {
+            assert result.kind == .RuleBroken
+            assert result.text == "do it another way"
+        }
+        .Again { .. } => assert false,
+    }
+}
+
+test "changed code above the tests is not blamed on the tests" {
+    let other = learn.course.Mutant { find: "a * b", replace: "a", say: "s" }
+    let plan = plan_with([other])
+    match next_step(mut plan, outcome_of(.Passed)) {
+        .Finished { result } => assert result.kind == .CodeChanged,
+        .Again { .. } => assert false,
+    }
+}
+
+test "a failing run is reported as it is" {
+    let plan = plan_with([swap_plus()])
+    match next_step(mut plan, outcome_of(.Trap)) {
+        .Finished { result } => assert result.kind == .Trap,
+        .Again { .. } => assert false,
+    }
+}
+
+test "a mutant whose package can't be had is not counted as noticed" {
+    let plan = plan_with([swap_plus()])
+    plan.passed = .Some(outcome_of(.Passed))
+    match next_step(mut plan, outcome_of(.NotFetched)) {
+        .Finished { result } => assert result.kind == .NotFetched,
+        .Again { .. } => assert false,
+    }
+}
+
+test "a refused package is downloaded once, and a second refusal ends the check" {
+    let json = r#"{"route":"query-v2","choices":[],"refusals":[{"name":"request","why":"package.lock: official dependency verify path cannot be verified against repository workspace.blood; run blood pkg fetch"}],"exit_code":2}"#
+    let ran = learn.outcome.Ran { stdout: json, stderr: "", status: .Some(2) }
+    let plan = plan_with([])
+    assert answer(mut plan, ran) is .Download
+    match answer(mut plan, ran) {
+        .Judge { seen } => {
+            assert seen.kind == .NotFetched
+            assert seen.text.contains("Blood's `verify` package")
+        }
+        .Download => assert false,
+    }
+}
+
+test "the fetch runs in the slot's folder and names no store" {
+    provide { std.sys.Env.Test } {
+        let slot = Slot.under("/s")
+        let fetch = fetch_command(slot)
+        assert fetch.args == ["pkg", "fetch"]
+        assert fetch.cwd == slot.dir
+        assert blood_command(slot, test_args()).args[0] == "--db"
+    }
+}

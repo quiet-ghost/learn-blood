@@ -1,0 +1,30 @@
+// variables2: Changing a value
+//
+// A name made with `let` can be given a new value later, so one name can follow something
+// that changes, such as a score or a balance. There is no `mut` or `var` to write.
+// `=` replaces the value. `+=` adds to it, and `-=`, `*=` and `/=` work the same way:
+//     let lives = 3
+//     lives -= 1
+//
+// Your task: a water tank starts the day holding `start` litres. Rain adds some, then the
+// garden is watered from it. Make `level` follow what happens, so that `tank_level` returns
+// the litres left in the evening.
+
+namespace variables2
+
+fn tank_level(start: u64, rain: u64, watering: u64) -> u64 {
+    let level = start
+    // The rain, then the watering.
+    level += rain
+    level -= watering
+    level
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the tank at the end of the day" {
+    assert tank_level(100, 40, 25) == 115
+    assert tank_level(50, 10, 0) == 60
+    assert tank_level(80, 0, 80) == 0
+    assert tank_level(0, 0, 0) == 0
+}

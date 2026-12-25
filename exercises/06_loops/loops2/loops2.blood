@@ -1,0 +1,40 @@
+// loops2: `while`, `break` and `continue`
+//
+// `while` repeats its block for as long as a condition is true, which is what you need when
+// the number of rounds isn't known in advance:
+//     while fuel > 0 {
+//         fuel -= 1
+//     }
+// Inside a loop, `break` leaves it at once. `continue` skips the rest of the block and goes
+// back to the condition. Both usually sit inside an `if`.
+//
+// Your task: a machine prints tickets numbered 1, 2, 3 and so on up to `last`, using one sheet
+// of paper each. It never prints number 13, and it stops when its `paper` sheets are used up.
+// `tickets_printed` should return how many tickets come out. Add the two rules to the loop.
+
+namespace loops2
+
+fn tickets_printed(last: u64, paper: u64) -> u64 {
+    let number = 0
+    let printed = 0
+    while number < last {
+        number += 1
+        printed += 1
+    }
+    printed
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "number 13 is skipped" {
+    assert tickets_printed(12, 100) == 12
+    assert tickets_printed(13, 100) == 12
+    assert tickets_printed(20, 100) == 19
+}
+
+test "the paper runs out" {
+    assert tickets_printed(20, 5) == 5
+    assert tickets_printed(20, 15) == 15
+    assert tickets_printed(5, 0) == 0
+    assert tickets_printed(0, 5) == 0
+}

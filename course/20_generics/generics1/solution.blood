@@ -1,0 +1,47 @@
+// generics1: A function for any type
+//
+// Some functions never look inside the values they handle. A type parameter, written in angle
+// brackets after the name, stands for whatever type the caller uses, so one function serves
+// them all and a fix made once is made for every type:
+//     fn keep<T>(move x: T) -> T { x }
+// `keep(7)` works with T as a number, and `keep("seven")` with T as `str`. In one call, T
+// is the same type everywhere it appears. By convention it is a single capital letter.
+//
+// Your task: a queue lets someone with a priority pass go to the front. It works for a queue
+// of names. The tests also need it for ticket numbers and for tables, so make `push_front`
+// work for a queue of any type, without writing it again.
+
+namespace generics1
+
+@derive(Copy, Eq, Show)
+struct Table {
+    seats: u64
+}
+
+fn push_front<T>(mut queue: Vec<T>, move item: T) {
+    // reverse() flips the Vec in place, so push() adds at what was the front.
+    queue.reverse()
+    queue.push(move item)
+    queue.reverse()
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a queue of names" {
+    let queue: Vec<str> = ["Ana", "Ben"]
+    push_front(mut queue, "Cy")
+    assert queue == ["Cy", "Ana", "Ben"]
+}
+
+test "a queue of ticket numbers" {
+    let queue: Vec<u64> = [4, 5]
+    push_front(mut queue, 9)
+    assert queue == [9, 4, 5]
+}
+
+test "a queue of tables that starts empty" {
+    let queue: Vec<Table> = []
+    push_front(mut queue, Table { seats: 2 })
+    push_front(mut queue, Table { seats: 6 })
+    assert queue == [Table { seats: 6 }, Table { seats: 2 }]
+}

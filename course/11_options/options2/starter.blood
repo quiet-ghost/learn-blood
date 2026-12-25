@@ -1,0 +1,57 @@
+// options2: Getting the value out
+//
+// An `Option<u64>` is not a `u64`, so it can't be used as one: a missing value can't slip into
+// a sum unnoticed. `??` gives the value, or a fallback when there is none:
+//     let floor = floor_of(name) ?? 0
+// `if ... is` runs a block only when there is a value, and gives it a name:
+//     if floor_of(name) is .Some(n) {
+//         "floor $n"
+//     } else {
+//         "not found"
+//     }
+//
+// Your task: a bike shop charges 500 for fitting, plus the price of the part. For a part it
+// does not stock, the customer brings their own and pays for the fitting only. Fix
+// `repair_cost`, then fill the hole in `price_reply`.
+
+namespace options2
+
+const FITTING: u64 = 500
+
+/// The shop's price list, by part number. `match` works on numbers too.
+fn price_of(part: u64) -> Option<u64> {
+    match part {
+        1 => .Some(450),
+        2 => .Some(1200),
+        3 => .Some(90),
+        _ => .None,
+    }
+}
+
+fn repair_cost(part: u64) -> u64 {
+    let price: u64 = price_of(part)
+    price + FITTING
+}
+
+/// "part 3 costs 90" or "part 8 is not in stock".
+fn price_reply(part: u64) -> str {
+    ?1: str
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a stocked part is added to the fitting" {
+    assert repair_cost(1) == 950
+    assert repair_cost(2) == 1700
+}
+
+test "an unknown part means fitting only" {
+    assert repair_cost(7) == 500
+    assert repair_cost(0) == 500
+}
+
+test "the reply says whether the part is stocked" {
+    assert price_reply(3) == "part 3 costs 90"
+    assert price_reply(2) == "part 2 costs 1200"
+    assert price_reply(8) == "part 8 is not in stock"
+}

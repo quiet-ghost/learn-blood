@@ -1,0 +1,46 @@
+{
+  "title": "Failures",
+  "guide": "effects",
+  "exercises": [
+    {
+      "name": "failures1",
+      "concept": "fails and fail",
+      "fails": "compile:unhandled_failure"
+    },
+    {
+      "name": "failures2",
+      "concept": "passing failures on with ?",
+      "fails": "compile:unhandled_failure"
+    },
+    {
+      "name": "failures3",
+      "concept": "a default with ??",
+      "fails": "compile:unhandled_failure"
+    },
+    {
+      "name": "failures4",
+      "concept": "try and catch by variant",
+      "fails": "compile:non_exhaustive_match"
+    },
+    {
+      "name": "failures5",
+      "concept": "error data and translating",
+      "fails": "compile:unhandled_failure"
+    },
+    {
+      "name": "failures6",
+      "concept": "Result and try",
+      "fails": "compile:unhandled_failure"
+    },
+    {
+      "name": "failures7",
+      "concept": "defer",
+      "fails": "test"
+    },
+    {
+      "name": "failures8",
+      "concept": "errdefer",
+      "fails": "test"
+    }
+  ]
+}

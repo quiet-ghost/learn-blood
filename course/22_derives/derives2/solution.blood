@@ -1,0 +1,50 @@
+// derives2: JSON both ways
+//
+// Text from outside can be anything. `@derive(std.Json)` writes the reading and checking from
+// your struct, so bad input is turned away before the rest of the program sees it:
+//     let user = std.json.decode<User>(text)?
+//     let text = std.json.encode<User>(user)
+// Field names are the JSON keys. `@std.Json(rename: "..")` before a field changes its key.
+// Text that doesn't fit, such as a missing field, fails with `std.json.Bad`. A field with a
+// default may be left out. `r#"..."#` is text in which quotes need no escaping.
+//
+// Your task: a music player saves text like `{"name":"den","max-volume":7,"muted":false}`,
+// and `muted` may be missing. Finish `turn_down`: it reads the saved text, lowers the volume
+// to `limit` if it is above it, and returns the new text.
+
+namespace derives2
+
+@derive(std.Json)
+struct Settings {
+    name: str
+    @std.Json(rename: "max-volume") max_volume: u64
+    muted: bool = false
+}
+
+fn turn_down(saved: str, limit: u64) -> str fails { std.json.Bad } {
+    let settings = std.json.decode<Settings>(saved)?
+    settings.max_volume = std.num.min(settings.max_volume, limit)
+    std.json.encode<Settings>(settings)
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a loud player is turned down" {
+    let saved = r#"{"name":"den","max-volume":9,"muted":true}"#
+    assert turn_down(saved, 6)? == r#"{"name":"den","max-volume":6,"muted":true}"#
+}
+
+test "a quiet one keeps its volume" {
+    let saved = r#"{"max-volume":3,"name":"hall"}"#
+    assert turn_down(saved, 6)? == r#"{"name":"hall","max-volume":3,"muted":false}"#
+}
+
+test "settings without a volume are refused" {
+    let refused = try {
+        let _ = turn_down(r#"{"name":"attic"}"#, 6)?
+        false
+    } catch {
+        std.json.Bad { .. } => true
+    }
+    assert refused
+}

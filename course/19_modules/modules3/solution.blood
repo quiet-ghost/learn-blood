@@ -1,0 +1,59 @@
+// modules3: Private fields keep a rule true
+//
+// A rule about a value, such as "never more than it holds", is easy to break if any code may
+// write it. Make the field `priv` and only the type's own namespace can change it, so
+// the rule has to be checked in one place only:
+//     pub fn Lift.board(mut lift: Lift, people: u64) {
+//         lift.load = std.num.min(lift.load + people, lift.seats)
+//     }
+// A function whose first parameter is the type is a method: `lift.board(3)`.
+//
+// Your task: a rain barrel can't hold more than its capacity; the extra water spills.
+// `collect` pours in each shower in turn, but reaches into the barrel to do it. Give
+// `Barrel` a public method that keeps the rule, and use it there. Leave `level` private.
+
+namespace modules3.garden
+
+@derive(Copy)
+pub struct Barrel {
+    pub capacity: u64
+    priv level: u64
+}
+
+pub fn Barrel.new(capacity: u64) -> Barrel {
+    Barrel { capacity, level: 0 }
+}
+
+pub fn Barrel.pour(mut barrel: Barrel, litres: u64) {
+    barrel.level = std.num.min(barrel.level + litres, barrel.capacity)
+}
+
+namespace modules3
+
+fn collect(mut barrel: modules3.garden.Barrel, showers: Vec<u64>) {
+    for litres in showers {
+        barrel.pour(litres)
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "showers add up" {
+    let barrel = modules3.garden.Barrel.new(100)
+    collect(mut barrel, [20, 35])
+    assert barrel.level == 55
+}
+
+test "the extra water spills" {
+    let barrel = modules3.garden.Barrel.new(50)
+    collect(mut barrel, [30, 30, 5])
+    assert barrel.level == 50
+}
+
+test "filling it exactly, and no rain at all" {
+    let barrel = modules3.garden.Barrel.new(10)
+    collect(mut barrel, [])
+    assert barrel.level == 0
+    collect(mut barrel, [4, 6])
+    assert barrel.level == 10
+}

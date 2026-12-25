@@ -1,0 +1,133 @@
+// The keys at the foot of a screen.
+namespace learn.ui
+
+pub struct Hint { pub key: str, pub label: str }
+
+/// One row when they fit. Else a row for each group with the columns aligned across them,
+/// and else rows of whole hints in aligned columns.
+pub fn key_hints(groups: Vec<Vec<Hint>>, width: u64, s: learn.style.Style) -> Vec<Line> {
+    let one = one_row(groups, s)
+    if one.width() == 0 { return [] }
+    if one.width() <= width { return [one] }
+    if grid(groups, width, s) is .Some(rows) { return rows.clone() }
+    packed(groups, width, s)
+}
+
+priv fn hint_line(hint: Hint, s: learn.style.Style) -> Line {
+    // `n` is offered only after a pass, where it is the way on.
+    let next = hint.key == "n" && hint.label.starts_with("next")
+    let key_ink: Ink = if next { .Strong(.Good) } else { .Bold }
+    let label_ink: Ink = if next { .Strong(.Good) } else { .Faint }
+    let line = Line.of(hint.key, key_ink)
+    line.push(" ", .Plain)
+    line.push(hint.label, label_ink)
+    line
+}
+
+priv fn group_bar(s: learn.style.Style) -> str {
+    either(s, "  │  ", "  |  ")
+}
+
+priv fn group_line(group: Vec<Hint>, s: learn.style.Style) -> Line {
+    let line = Line.new()
+    for i in 0..group.len() {
+        if i > 0 { line.push("  ", .Plain) }
+        line.join(hint_line(group[i], s))
+    }
+    line
+}
+
+priv fn one_row(groups: Vec<Vec<Hint>>, s: learn.style.Style) -> Line {
+    let line = Line.new()
+    for group in groups {
+        if group.is_empty() { continue }
+        if line.width() > 0 { line.push(group_bar(s), .Faint) }
+        line.join(group_line(group, s))
+    }
+    line
+}
+
+// A row for each group, the columns three spaces apart, or two where three don't fit.
+priv fn grid(groups: Vec<Vec<Hint>>, width: u64, s: learn.style.Style) -> Option<Vec<Line>> {
+    let columns: Vec<u64> = []
+    for group in groups { widen(mut columns, group, s) }
+    for gap in [3u64, 2] {
+        let rows: Vec<Line> = []
+        let fits = true
+        for group in groups {
+            if group.is_empty() { continue }
+            let row = aligned(group, columns, gap, s)
+            if row.width() > width { fits = false }
+            rows.push(row)
+        }
+        if fits { return .Some(rows) }
+    }
+    .None
+}
+
+priv fn widen(mut columns: Vec<u64>, group: Vec<Hint>, s: learn.style.Style) {
+    for i in 0..group.len() {
+        let width = hint_line(group[i], s).width()
+        if i == columns.len() {
+            columns.push(width)
+        } else {
+            columns[i] = std.num.max<u64>(columns[i], width)
+        }
+    }
+}
+
+priv fn aligned(group: Vec<Hint>, columns: Vec<u64>, gap: u64, s: learn.style.Style) -> Line {
+    let line = Line.new()
+    for i in 0..group.len() {
+        let hint = hint_line(group[i], s)
+        line.join(hint)
+        if i + 1 < group.len() {
+            line.push(std.text.repeat(" ", columns[i] - hint.width() + gap), .Plain)
+        }
+    }
+    line
+}
+
+// As many columns as fit, filled row by row. A hint wider than the window is clipped.
+priv fn packed(groups: Vec<Vec<Hint>>, width: u64, s: learn.style.Style) -> Vec<Line> {
+    let hints: Vec<Line> = []
+    for group in groups {
+        for hint in group { hints.push(hint_line(hint, s)) }
+    }
+    let count = hints.len()
+    while count > 1 && row_width(column_widths(hints, count)) > width { count -= 1 }
+    let columns = column_widths(hints, count)
+    let rows: Vec<Line> = []
+    let row = Line.new()
+    for i in 0..hints.len() {
+        let column = i % count
+        row.join(hints[i])
+        if column + 1 == count || i + 1 == hints.len() {
+            rows.push(clip_line(row, width, s))
+            row = Line.new()
+        } else {
+            row.push(std.text.repeat(" ", columns[column] - hints[i].width() + 2), .Plain)
+        }
+    }
+    rows
+}
+
+priv fn column_widths(hints: Vec<Line>, count: u64) -> Vec<u64> {
+    let columns: Vec<u64> = []
+    for i in 0..hints.len() {
+        let width = hints[i].width()
+        let column = i % count
+        if column == columns.len() {
+            columns.push(width)
+        } else {
+            columns[column] = std.num.max<u64>(columns[column], width)
+        }
+    }
+    columns
+}
+
+priv fn row_width(columns: Vec<u64>) -> u64 {
+    let total: u64 = 0
+    for width in columns { total += width + 2 }
+    total.saturating_sub(2)
+}

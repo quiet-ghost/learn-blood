@@ -1,0 +1,18 @@
+// Delivery prices, used by other packages.
+namespace shipping
+
+@derive(Copy)
+pub struct Parcel {
+    pub kilos: u64
+}
+
+/// Nothing to send costs nothing. Up to 2 kg is 5, and each kilo above that adds 2.
+pub fn Parcel.cost(parcel: Parcel) -> u64 {
+    if parcel.kilos == 0 {
+        0
+    } else if parcel.kilos <= 2 {
+        5
+    } else {
+        5 + (parcel.kilos - 2) * 2
+    }
+}

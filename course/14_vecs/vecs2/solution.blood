@@ -1,0 +1,35 @@
+// vecs2: Past the end
+//
+// `v[i]` takes for granted that position `i` exists. Blood checks: if it does not, the
+// program stops with the trap `bounds_check` instead of reading whatever memory lies there.
+// When a position may be missing, ask with `get_view`: an `Option` with a view of the item,
+// or `.None`.
+//     if guests.get_view(4) is .Some(guest) {
+//         greet(guest)
+//     }
+//
+// Your task: a raffle has a list of prizes, the best first. `prize_for` gives the prize for a
+// place, where place 0 is the winner, and "no prize" for anyone placed beyond the last one.
+
+namespace vecs2
+
+fn prize_for(prizes: Vec<str>, place: u64) -> view str {
+    prizes.get_view(place) ?? "no prize"
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "places that win a prize" {
+    let prizes: Vec<str> = ["bicycle", "kettle", "mug"]
+    assert prize_for(prizes, 0) == "bicycle"
+    assert prize_for(prizes, 1) == "kettle"
+    assert prize_for(prizes, 2) == "mug"
+}
+
+test "places beyond the last prize win nothing" {
+    let prizes: Vec<str> = ["bicycle", "kettle", "mug"]
+    assert prize_for(prizes, 3) == "no prize"
+    assert prize_for(prizes, 100) == "no prize"
+    let none: Vec<str> = []
+    assert prize_for(none, 0) == "no prize"
+}

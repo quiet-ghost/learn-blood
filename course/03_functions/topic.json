@@ -1,0 +1,21 @@
+{
+  "title": "Functions",
+  "guide": "language",
+  "exercises": [
+    {
+      "name": "functions1",
+      "concept": "parameters and return types",
+      "fails": "compile:unbound_name"
+    },
+    {
+      "name": "functions2",
+      "concept": "the result and early return",
+      "fails": "compile:type_mismatch"
+    },
+    {
+      "name": "functions3",
+      "concept": "calling a function",
+      "fails": "compile:unbound_name"
+    }
+  ]
+}

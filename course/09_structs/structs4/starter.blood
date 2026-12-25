@@ -1,0 +1,45 @@
+// structs4: Tuples
+//
+// A tuple groups a few values without declaring a struct, which is enough to get two results
+// out of one function. Its type lists their types, and the values go in brackets:
+//     fn opening_hours() -> (u64, u64) { (9, 17) }
+// Take a tuple apart into names with `let`, or read one part by its position, counting from 0:
+//     let (opens, closes) = opening_hours()
+//     let late = opening_hours().1
+//
+// Your task: a farm packs eggs six to a box. Write `pack`, which gives the number of full
+// boxes and the number of eggs left over. Then write `crate_label`, which packs the morning's
+// and the evening's eggs together and reads like `boxes: 3, loose: 2`.
+
+namespace structs4
+
+const BOX_SIZE: u64 = 6
+
+/// Full boxes, then loose eggs.
+fn pack(eggs: u64) -> (u64, u64) {
+    ?1: (u64, u64)
+}
+
+fn crate_label(morning: u64, evening: u64) -> str {
+    ?2: str
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "eggs are split into boxes and loose ones" {
+    let (boxes, loose) = pack(20)
+    assert boxes == 3
+    assert loose == 2
+    assert pack(6).0 == 1
+    assert pack(6).1 == 0
+    assert pack(5).0 == 0
+    assert pack(5).1 == 5
+    assert pack(0).0 == 0
+    assert pack(0).1 == 0
+}
+
+test "one label covers both collections" {
+    assert crate_label(10, 10) == "boxes: 3, loose: 2"
+    assert crate_label(4, 2) == "boxes: 1, loose: 0"
+    assert crate_label(0, 0) == "boxes: 0, loose: 0"
+}

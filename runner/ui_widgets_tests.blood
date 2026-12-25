@@ -1,0 +1,227 @@
+namespace learn.ui
+
+priv fn widths_of(lines: Vec<Line>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for line in lines { out.push(line.width()) }
+    out
+}
+
+priv fn all_are(widths: Vec<u64>, wanted: u64) -> bool {
+    for width in widths {
+        if width != wanted { return false }
+    }
+    true
+}
+
+priv fn step(text: str, short: str) -> Crumb {
+    Crumb { full: Line.of(text, .Plain), short: Line.of(short, .Plain) }
+}
+
+priv fn path_of(width: u64) -> Vec<str> {
+    let crumbs: Vec<Crumb> = [step("Getting started ● ● ◆", "Getting started"), step("intro3", "intro3")]
+    let f = Frame { cols: width, rows: 24, width, margin: 0, top: 0 }
+    texts(header(crumbs, Line.of("2 of 114", .Plain), 2, 114, f, mono()))
+}
+
+test "the content is centred and at most 108 wide" {
+    let small = frame_for(80, 24)
+    assert small.width == 76
+    assert small.margin == 2
+    assert frame_for(120, 24).width == 108
+    assert frame_for(120, 24).margin == 6
+    assert frame_for(200, 24).margin == 46
+    assert frame_for(63, 24).margin == 1
+    assert frame_for(40, 24).width == 38
+    assert frame_for(39, 24).width == 39
+    assert frame_for(39, 24).margin == 0
+}
+
+test "the bar moves in half cells" {
+    assert progress_bar(0, 4, 8, mono()).text() == "────────"
+    assert progress_bar(2, 4, 8, mono()).text() == "━━━━────"
+    assert progress_bar(4, 4, 8, mono()).text() == "━━━━━━━━"
+    assert progress_bar(3, 16, 8, mono()).text() == "━╸──────"
+    assert progress_bar(0, 0, 3, mono()).text() == "───"
+}
+
+test "the bar is empty only before the start and full only at the end" {
+    assert progress_bar(1, 114, 10, mono()).text() == "╸─────────"
+    assert progress_bar(113, 114, 10, mono()).text() == "━━━━━━━━━╸"
+}
+
+test "without the glyphs the bar is bracketed" {
+    let s = ascii()
+    assert progress_bar(2, 4, 10, s).text() == "[====----]"
+    assert progress_bar(1, 114, 10, s).text() == "[>-------]"
+    assert progress_bar(0, 4, 10, s).text() == "[--------]"
+    assert progress_bar(4, 4, 10, s).text() == "[========]"
+}
+
+test "pips tell solved, current and pending apart" {
+    let done: Vec<bool> = [true, false, false]
+    assert pips(done, .Some(1), mono()).text() == "● ◆ ○"
+    assert pips(done, .Some(1), ascii()).text() == "# > ."
+    assert pips(done, .Some(0), mono()).text() == "● ○ ○"
+}
+
+test "a narrow header loses the name, then pips, and keeps the count" {
+    let wide = path_of(76)
+    assert wide[0].starts_with("◆  learn-blood / Getting started  ● ● ◆  / intro3   ")
+    assert wide[0].ends_with("   2 of 114")
+    assert learn.style.text_width(wide[0]) == 76
+    assert learn.style.text_width(wide[1]) == 76
+    assert path_of(50)[0].starts_with("◆  Getting started  ● ● ◆  / intro3 ")
+    assert path_of(37)[0] == "◆  Getting started / intro3  2 of 114"
+    let tight = path_of(30)
+    assert tight[0].ends_with("›  2 of 114")
+    assert learn.style.text_width(tight[0]) == 30
+}
+
+test "a badge says its state in a mark and a word" {
+    assert badge("NOT SOLVED", .Bad, vivid()).text() == " ✗ NOT SOLVED "
+    assert badge("NOT SOLVED", .Bad, mono()).text() == "✗ NOT SOLVED"
+    assert badge("NOT SOLVED", .Bad, ascii()).text() == "[x] NOT SOLVED"
+    assert badge("CHECKING", .Wait, vivid()).text() == " ●  CHECKING "
+    assert badge("CHECKING", .Wait, mono()).text() == "●  CHECKING"
+    assert badge("SOLVED", .Good, ascii()).text() == "[ok] SOLVED"
+    assert badge("CHECKING", .Wait, ascii()).text() == "[..] CHECKING"
+    let coloured = learn.style.Style { color: true }
+    assert badge("SOLVED", .Good, coloured).text() == " ok SOLVED "
+}
+
+test "a card's border stays put around wide characters" {
+    let rows: Vec<Line> = [Line.of("日本", .Plain)]
+    let out = card("T", rows, Line.new(), .Wait, 12, mono())
+    assert texts(out) == ["╭─ T ──────╮", "│ 日本     │", "╰──────────╯"]
+    let plain = card("T", rows, Line.new(), .Wait, 12, ascii())
+    assert texts(plain) == ["+- T ------+", "| 日本     |", "+----------+"]
+}
+
+test "a card's corner sits in the bottom border" {
+    let none: Vec<Line> = []
+    let out = card("T", none, Line.of("w more", .Plain), .Wait, 16, mono())
+    assert out[1].text() == "╰───── w more ─╯"
+}
+
+test "every row of a card is as wide as the card" {
+    let long = Line.of("a row that was not wrapped before it was given to the card 日本語日本語", .Plain)
+    let rows: Vec<Line> = [long.clone(), Line.new()]
+    for width in [8u64, 20, 41, 76, 108] {
+        let out = card("A title that is much too long for a small card", rows, long, .Bad, width, mono())
+        assert all_are(widths_of(out), width)
+    }
+}
+
+test "labels stand in one column" {
+    let text = "What: the a.\nWhy: `b` is,\nbecause.\nLook for: c."
+    let out = labelled(text, .Wait, 60, mono())
+    assert texts(out) == ["What      The a.", "Why       `b` is, because.", "Look for  C."]
+    assert inked(out[0], .Strong(.Wait)) == ["What"]
+}
+
+test "a narrow card puts labels above their text" {
+    let out = labelled("What: the a.\nWhy: b.", .Wait, 40, mono())
+    assert texts(out) == ["What", "  The a.", "Why", "  B."]
+}
+
+test "text without labels is only wrapped" {
+    assert texts(labelled("one two three", .Wait, 8, mono())) == ["one two", "three"]
+}
+
+priv fn watch_keys() -> Vec<Vec<Hint>> {
+    let learning: Vec<Hint> = [
+        Hint { key: "h", label: "hint" },
+        Hint { key: "w", label: "why" },
+        Hint { key: "t", label: "lesson" },
+    ]
+    let working: Vec<Hint> = [
+        Hint { key: "r", label: "rerun" },
+        Hint { key: "e", label: "edit" },
+        Hint { key: "x", label: "reset" },
+    ]
+    let leaving: Vec<Hint> = [
+        Hint { key: "l", label: "list" },
+        Hint { key: "c", label: "check all" },
+        Hint { key: "q", label: "quit" },
+    ]
+    [learning, working, leaving]
+}
+
+test "keys are one row when they fit" {
+    let out = key_hints(watch_keys(), 100, mono())
+    assert texts(out) == ["h hint  w why  t lesson  │  r rerun  e edit  x reset  │  l list  c check all  q quit"]
+}
+
+test "else each group has a row, in columns aligned across them" {
+    let out = key_hints(watch_keys(), 76, mono())
+    assert texts(out) == [
+        "h hint    w why         t lesson",
+        "r rerun   e edit        x reset",
+        "l list    c check all   q quit",
+    ]
+}
+
+test "the columns close up before the rows are given up" {
+    let out = key_hints(watch_keys(), 30, mono())
+    assert texts(out) == [
+        "h hint   w why        t lesson",
+        "r rerun  e edit       x reset",
+        "l list   c check all  q quit",
+    ]
+}
+
+test "else they are rows of whole keys" {
+    let out = key_hints(watch_keys(), 25, mono())
+    assert out[0].text() == "h hint    w why"
+    assert out.len() == 5
+    for width in [10u64, 20, 40, 60] {
+        for row in key_hints(watch_keys(), width, mono()) { assert row.width() <= width }
+    }
+}
+
+test "the key for the next exercise stands out" {
+    let keys: Vec<Hint> = [Hint { key: "n", label: "next" }, Hint { key: "q", label: "quit" }]
+    let groups: Vec<Vec<Hint>> = [keys]
+    let out = key_hints(groups, 40, vivid())
+    assert inked(out[0], .Strong(.Good)) == ["n", "next"]
+    assert inked(out[0], .Bold) == ["q"]
+}
+
+test "a page fills the window and ends in the foot" {
+    let head: Vec<Line> = [Line.of("head", .Plain)]
+    let body: Vec<Line> = [Line.of("body", .Plain)]
+    let foot: Vec<Line> = [Line.of("keys", .Plain)]
+    assert page(head, body, foot, frame_for(80, 4), mono()) == ["  head", "  body", "", "  keys"]
+}
+
+test "a tall window starts with a blank row" {
+    assert frame_for(80, 27).top == 0
+    assert frame_for(80, 28).top == 1
+    let head: Vec<Line> = [Line.of("head", .Plain)]
+    let foot: Vec<Line> = [Line.of("keys", .Plain)]
+    let none: Vec<Line> = []
+    let out = page(head, none, foot, frame_for(80, 28), mono())
+    assert out.len() == 28
+    assert out[0] == ""
+    assert out[1] == "  head"
+    assert out[27] == "  keys"
+}
+
+test "a page that is too full keeps its head and foot" {
+    let head: Vec<Line> = [Line.of("head", .Plain)]
+    let body: Vec<Line> = [Line.of("one", .Plain), Line.of("two", .Plain)]
+    let foot: Vec<Line> = [Line.of("lesson", .Plain), Line.of("keys", .Plain)]
+    assert page(head, body, foot, frame_for(20, 4), mono()) == ["head", "one", "lesson", "keys"]
+    assert page(head, body, foot, frame_for(20, 1), mono()) == ["keys"]
+}
+
+test "nothing on a page is wider than the window" {
+    let body: Vec<Line> = [Line.of("abcdefghij 日本語日本語日本語", .Plain)]
+    let none: Vec<Line> = []
+    for cols in [1u64, 10, 40, 64, 200] {
+        for row in page(body, body, body, frame_for(cols, 3), mono()) {
+            assert learn.style.text_width(row) <= cols
+        }
+        assert page(none, body, none, frame_for(cols, 7), mono()).len() == 7
+    }
+}

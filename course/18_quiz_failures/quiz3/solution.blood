@@ -1,0 +1,88 @@
+// quiz3: The juice bar
+//
+// Lists, closures, maps and failures in one small program. Nothing here is new. Real code
+// mixes them, and the skill to practise is seeing which one each line needs.
+//
+// Your task: get the juice bar working.
+// - `price_of` should fail with `UnknownDrink` for a drink that is not on the menu.
+// - `total` adds up an order, and fails if any drink in it is unknown.
+// - `drinks_within` gives the names of the drinks costing `budget` or less, in alphabetical
+//   order.
+
+namespace quiz3
+
+@derive(Copy, Show)
+enum OrderError {
+    UnknownDrink,
+    NotEnough { short: u64 },
+}
+
+fn menu() -> Map<str, u64> {
+    let prices: Map<str, u64> = Map.new()
+    prices.insert("mango", 5)
+    prices.insert("beet", 4)
+    prices.insert("apple", 3)
+    prices
+}
+
+fn price_of(prices: Map<str, u64>, drink: str) -> u64 fails { OrderError } {
+    let .Some(price) = prices.get_view(drink) else { fail OrderError.UnknownDrink }
+    price
+}
+
+fn total(prices: Map<str, u64>, order: Vec<str>) -> u64 fails { OrderError } {
+    let sum: u64 = 0
+    for drink in order {
+        sum += price_of(prices, drink)?
+    }
+    sum
+}
+
+fn till_line(prices: Map<str, u64>, order: Vec<str>, paid: u64) -> str {
+    try {
+        let cost = total(prices, order)?
+        if paid < cost {
+            fail OrderError.NotEnough { short: cost - paid }
+        }
+        "Change: ${paid - cost}"
+    } catch {
+        OrderError.UnknownDrink => "We don't sell that",
+        OrderError.NotEnough { short } => "$short short",
+    }
+}
+
+fn drinks_within(prices: Map<str, u64>, budget: u64) -> Vec<str> {
+    let names: Vec<str> = []
+    prices.for_each { drink, price =>
+        if price <= budget {
+            names.push(drink.clone())
+        }
+    }
+    names.sort()
+    names
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "what an order costs" {
+    let prices = menu()
+    assert total(prices, ["mango", "apple"])? == 8
+    assert total(prices, ["beet", "beet", "beet"])? == 12
+    assert total(prices, [])? == 0
+    assert (total(prices, ["mango", "kiwi"]) ?? 999) == 999
+}
+
+test "what the till says" {
+    let prices = menu()
+    assert till_line(prices, ["beet", "beet"], 10) == "Change: 2"
+    assert till_line(prices, ["mango"], 2) == "3 short"
+    assert till_line(prices, ["kiwi"], 50) == "We don't sell that"
+}
+
+test "drinks within a budget" {
+    let prices = menu()
+    // `join` makes one string of a list, so that a failure shows the whole of it.
+    assert std.text.join(drinks_within(prices, 4), " ") == "apple beet"
+    assert std.text.join(drinks_within(prices, 9), " ") == "apple beet mango"
+    assert drinks_within(prices, 2).len() == 0
+}

@@ -1,0 +1,211 @@
+/// Removing the noise from Blood's messages and pointing them at the learner's files.
+namespace learn.outcome
+
+/// One `blood check` diagnostic, cleaned like a refusal.
+pub fn diagnostic_text(diagnostic: str, context: Context) -> str {
+    refusal_text(diagnostic, context)
+}
+
+priv fn code_word(text: str) -> str {
+    let end: u64 = 0
+    while end < text.len() && is_word_byte(text.byte(end)) { end += 1 }
+    text[0..end].clone()
+}
+
+priv fn is_word_byte(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+priv fn is_digit(c: u8) -> bool {
+    c >= '0' && c <= '9'
+}
+
+/// Removes Blood's expression numbers: ` (expr 6)`, ` (moved at expr 13)` and the like.
+priv fn drop_expr(text: str) -> str {
+    let out = text.clone()
+    let from: u64 = 0
+    while (try out.find_from("expr ", from)).ok() is .Some(at) {
+        from = at + 5
+        let end = at + 5
+        if end < out.len() && out.byte(end) == '-' { end += 1 }
+        while end < out.len() && is_digit(out.byte(end)) { end += 1 }
+        if end >= out.len() || out.byte(end) != ')' { continue }
+        let before: str = out[0..at].clone()
+        let .Some(open) = last_find(before, " (") else { continue }
+        let words: str = before[open + 2..].clone()
+        if words != "" && !(words.ends_with(" at ") && is_words(words)) { continue }
+        let shorter = "${out[0..open]}${out[end + 1..]}"
+        out = shorter
+        from = open
+    }
+    out
+}
+
+priv fn is_words(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c != ' ' && !(c >= 'a' && c <= 'z') { return false }
+    }
+    true
+}
+
+/// Where `FILE:LINE` starts and ends after an ` at `; a test's name may hold one too.
+priv fn location_span(rest: str) -> Option<(u64, u64)> {
+    let from: u64 = 0
+    while (try rest.find_from(" at ", from)).ok() is .Some(at) {
+        let start = at + 4
+        let end = rest.find_from(": ", start) ?? rest.len()
+        let found: str = rest[start..end].clone()
+        if is_position(found) { return .Some((start, end)) }
+        from = start
+    }
+    .None
+}
+
+priv fn is_position(text: str) -> bool {
+    text.contains(".blood:") && !text.contains(" ")
+}
+
+/// Drops the trailing `(namespace.definition)` or `(file.blood)`.
+priv fn cut_definition(head: str, namespace_name: str) -> str {
+    if !head.ends_with(")") { return head.clone() }
+    // A test's title has spaces, so look for the namespace first.
+    if last_find(head, " ($namespace_name.") is .Some(at) { return head[0..at].clone() }
+    if last_find(head, " ($namespace_name:") is .Some(at) { return head[0..at].clone() }
+    let .Some(open) = last_find(head, " (") else { return head.clone() }
+    let inner: view str = head[open + 2..head.len() - 1]
+    if inner.contains(" ") || !inner.contains(".") { return head.clone() }
+    head[0..open].clone()
+}
+
+priv fn last_find(text: str, needle: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    let from: u64 = 0
+    while (try text.find_from(needle, from)).ok() is .Some(at) {
+        found = .Some(at)
+        from = at + 1
+    }
+    found
+}
+
+/// Removes definition hashes such as `#65706b46`.
+priv fn drop_hashes(text: str) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    while (try text.find_from("#", from)).ok() is .Some(at) {
+        let end = at + 1
+        while end < text.len() && is_hex(text.byte(end)) { end += 1 }
+        let keep = if end - at > 6 { at } else { end }
+        out.push(text[from..keep])
+        from = end
+    }
+    out.push(text[from..])
+    out
+}
+
+priv fn is_hex(c: u8) -> bool {
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+}
+
+/// Some messages name the checked folder in full. That is a copy, so name the learner's
+/// folder instead.
+priv fn in_exercise_folder(text: str, context: Context) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    while (try text.find_from("/.learn-blood/", from)).ok() is .Some(state) {
+        let .Some(folder) = (try text.find_from("/package", state)).ok() else { break }
+        out.push(text[from..path_start(text, from, state)])
+        out.push(context.dir)
+        from = folder + "/package".len()
+    }
+    out.push(text[from..])
+    out
+}
+
+/// Where the absolute path running through `at` starts: the first `/` on the line that opens
+/// a word, since a folder's name may hold spaces.
+priv fn path_start(text: str, from: u64, at: u64) -> u64 {
+    let start = at
+    let i = at
+    while i > from && text.byte(i - 1) != '\n' {
+        i -= 1
+        if text.byte(i) == '/' && (i == 0 || opens_word(text.byte(i - 1))) { start = i }
+    }
+    start
+}
+
+priv fn opens_word(c: u8) -> bool {
+    c == ' ' || c == '\n' || c == '(' || c == '`' || c == '"' || c == '\''
+}
+
+/// Blood names files relative to the folder it checked; the learner needs them from the
+/// project folder.
+priv fn rewrite_paths(text: str, context: Context) -> str {
+    let out = text.clone()
+    for file in context.files {
+        let next = prefix_name(out, file.name, context.dir)
+        out = next
+    }
+    out
+}
+
+priv fn prefix_name(text: str, name: str, dir: str) -> str {
+    let needle = "$name:"
+    let out: str = ""
+    let from: u64 = 0
+    while (try text.find_from(needle, from)).ok() is .Some(at) {
+        out.push(text[from..at])
+        // Not when it is only the tail of a longer name or path.
+        if at == 0 || !is_path_byte(text.byte(at - 1)) {
+            out.push(dir)
+            out.push("/")
+        }
+        out.push(needle)
+        from = at + needle.len()
+    }
+    out.push(text[from..])
+    out
+}
+
+priv fn is_path_byte(c: u8) -> bool {
+    is_word_byte(c) || c == '.' || c == '/' || c == '-'
+}
+
+/// The exercise's file that Blood means by `name`, if it is one of them.
+priv fn exercise_file(name: str, context: Context) -> Option<u64> {
+    for i in 0..context.files.len() {
+        if context.files[i].name == name { return .Some(i) }
+    }
+    for i in 0..context.files.len() {
+        if context.files[i].name.ends_with("/$name") { return .Some(i) }
+    }
+    .None
+}
+
+/// The source line at `FILE:LINE`, "" if the exercise has none there.
+priv fn source_line(location: str, context: Context) -> str {
+    let parts = location.split(":")
+    if parts.len() < 2 { return "" }
+    let .Some(found) = exercise_file(parts[0], context) else { return "" }
+    let line = std.num.parse_u64(parts[1]) ?? 0
+    let lines = context.files[found].text.lines()
+    if line < 1 || line > lines.len() { return "" }
+    lines[line - 1].clone()
+}
+
+/// A `FILE:LINE` position as a `-->` block with the source line, like Blood's refusals.
+/// "" for a file that isn't part of the exercise: the learner can't open it.
+priv fn place(location: str, context: Context) -> str {
+    let parts = location.split(":")
+    let .Some(found) = exercise_file(parts[0], context) else { return "" }
+    let after: str = location[parts[0].len()..].clone()
+    let out = " --> ${context.dir}/${context.files[found].name}$after"
+    let source = source_line(location, context)
+    if source != "" {
+        let number: str = parts[1].clone()
+        let margin: str = ""
+        for _ in 0..number.len() { margin.push(" ") }
+        out.push("\n$margin |\n$number | $source")
+    }
+    out
+}

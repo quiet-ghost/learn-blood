@@ -1,0 +1,97 @@
+/// What the learner has solved and where they are, saved in `.learn-blood/progress.json`.
+namespace learn.progress
+
+pub struct Progress {
+    pub current: str
+    priv done: Vec<str>
+    priv path: str
+}
+
+@derive(std.Json)
+priv struct Saved {
+    current: str
+    done: Vec<str>
+}
+
+pub fn open(c: learn.course.Course) -> Progress needs { std.sys.Fs } {
+    let path = c.abs(".learn-blood/progress.json")
+    let progress = Progress { current: "", done: [], path }
+    if load_saved(progress.path) is .Some(saved) {
+        progress.current = saved.current.clone()
+        progress.done = saved.done.clone()
+    }
+    // Nothing saved yet, or the exercise it names has since been renamed.
+    if c.index_of(progress.current) is .None {
+        let first = first_open(progress, c)
+        progress.current = first
+    }
+    progress
+}
+
+pub fn Progress.is_done(p: Progress, name: str) -> bool { p.done.contains(name) }
+
+pub fn Progress.done_count(p: Progress, c: learn.course.Course) -> u64 {
+    let n: u64 = 0
+    for exercise in c.exercises {
+        if p.is_done(exercise.name) { n += 1 }
+    }
+    n
+}
+
+pub fn Progress.set_done(mut p: Progress, name: str, done: bool)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    reload_done(mut p)
+    p.done.retain({ n => n != name })
+    if done { p.done.push(name.clone()) }
+    save(p)?
+}
+
+pub fn Progress.go_to(mut p: Progress, name: str)
+    needs { std.sys.Fs } fails { learn.course.Error } {
+    reload_done(mut p)
+    p.current = name.clone()
+    save(p)?
+}
+
+/// The next exercise after `after` that isn't done, wrapping round to `after` itself.
+pub fn Progress.next_pending(p: Progress, c: learn.course.Course, after: u64) -> Option<u64> {
+    let n = c.exercises.len()
+    for step in 1..=n {
+        let i = (after + step) % n
+        if !p.is_done(c.exercises[i].name) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn first_open(p: Progress, c: learn.course.Course) -> str {
+    for exercise in c.exercises {
+        if !p.is_done(exercise.name) { return exercise.name.clone() }
+    }
+    if c.exercises.is_empty() { return "" }
+    c.exercises[0].name.clone()
+}
+
+/// Another pane may have run `./learn-blood run` since this process read the file.
+priv fn reload_done(mut p: Progress) needs { std.sys.Fs } {
+    if load_saved(p.path) is .Some(saved) {
+        p.done = saved.done.clone()
+    }
+}
+
+/// `.None` when there is nothing usable. A damaged file is kept as `progress.json.bad`.
+priv fn load_saved(path: str) -> Option<Saved> needs { std.sys.Fs } {
+    let .Some(bytes) = (try std.sys.Fs.read(path)).ok() else { return .None }
+    let text = std.text.from_utf8_lossy(bytes)
+    let parsed = (try std.json.decode<Saved>(text)).ok()
+    if parsed is .None {
+        // If it can't be moved, the next save replaces it.
+        std.sys.Fs.rename(path, "$path.bad") ?? ()
+    }
+    parsed
+}
+
+priv fn save(p: Progress) needs { std.sys.Fs } fails { learn.course.Error } {
+    let saved = Saved { current: p.current.clone(), done: p.done.clone() }
+    let json = std.json.encode(saved)
+    learn.course.write_file(p.path, "$json\n")?
+}

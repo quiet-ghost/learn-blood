@@ -1,0 +1,57 @@
+// concurrency5: Channels
+//
+// Joining hands you a result only when a task is over. To pass values along while both sides
+// are still working, use a channel: a queue that one task puts values into and another takes
+// them out of.
+//     let pipe: std.sync.Channel<u64> = std.sync.Channel.new(0)   // 0 means no size limit
+//     let _ = pipe.send(5)
+//     std.sync.Channel.close(pipe)            // nothing more will be sent
+// `pipe.recv()` takes the oldest value, waiting if there is none yet. Once the channel is both
+// closed and empty it fails with `std.sync.ChannelClosed`, and that is how the receiving side
+// learns that it is finished. A channel is `linear`, so `release` it at the end.
+// If every task is left waiting and none can wake another, the test fails with `deadlock`.
+//
+// Your task: a waiter passes orders through a hatch to the cook. The cook should make every
+// order, in turn, and then stop. Get `cook` to finish.
+
+namespace concurrency5
+
+fn take_orders(orders: [str], hatch: std.sync.Channel<str>) {
+    for order in orders {
+        let _ = hatch.send(order.clone())
+    }
+}
+
+fn cook(orders: [str]) -> Vec<str> needs { std.tasks.Tasks } {
+    let hatch: std.sync.Channel<str> = std.sync.Channel.new(0)
+    let dishes: Vec<str> = []
+    scope {
+        let waiter = fork { take_orders(orders, hatch) }
+        loop {
+            let order = try { hatch.recv()? } catch { std.sync.ChannelClosed {} => break }
+            dishes.push("one $order")
+        }
+        waiter.join_ok()
+    }
+    std.sync.Channel.release(move hatch)
+    dishes
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "every order is cooked in turn" {
+    provide { std.tasks.Tasks.Deterministic } {
+        let dishes = cook(["soup", "pie", "tea"])
+        assert dishes.len() == 3
+        assert dishes[0] == "one soup"
+        assert dishes[1] == "one pie"
+        assert dishes[2] == "one tea"
+        assert cook(["toast"]) == ["one toast"]
+    }
+}
+
+test "a quiet evening" {
+    provide { std.tasks.Tasks.Deterministic } {
+        assert cook([]).len() == 0
+    }
+}

@@ -1,0 +1,144 @@
+namespace learn.explain
+
+priv fn tiny() -> learn.course.Course needs { std.sys.Fs } fails { learn.course.Error } {
+    learn.course.write_tiny_course("/p")?
+    learn.course.load("/p")?
+}
+
+priv fn explain_file(name: str, text: str) needs { std.sys.Fs } fails { learn.course.Error } {
+    learn.course.write_file("/p/course/explanations/$name.md", text)?
+}
+
+priv fn sound(what: str) -> str {
+    "guide: ownership\n\nWhat: $what\nWhy: because.\nLook for: the line.\n\n---\nThe longer text.\n"
+}
+
+/// What the runner makes of a report with one finished test.
+priv fn outcome_of(stop: str, detail: str) -> learn.outcome.Outcome {
+    let json = "{\"choices\":[{\"name\":\"one1.a\",\"observation\":{\"stop\":\"$stop\",\"detail\":\"$detail\"}}],\"refusals\":[],\"exit_code\":1}"
+    read_report(json, 1)
+}
+
+priv fn refusal_of(why: str) -> learn.outcome.Outcome {
+    let json = "{\"choices\":[],\"refusals\":[{\"why\":\"$why\"}],\"exit_code\":2}"
+    read_report(json, 2)
+}
+
+priv fn read_report(json: str, status: u8) -> learn.outcome.Outcome {
+    let context = learn.outcome.Context { name: "one1", dir: "exercises/t/one1", toolchain: "0.0.23", files: [] }
+    learn.outcome.from_blood(learn.outcome.Ran { stdout: json.clone(), stderr: "", status: .Some(status) }, context)
+}
+
+test "a known code gets its file's parts" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        explain_file("use_after_move", sound("moved."))?
+        let o = refusal_of("[access] rejected use_after_move: gone")
+        assert o.key == "use_after_move"
+        let .Some(found) = find(c, 0, o) else {
+            assert false
+            return
+        }
+        assert found.known
+        assert found.name == "use_after_move"
+        assert found.guide == "ownership"
+        assert found.short == "What: moved.\nWhy: because.\nLook for: the line."
+        assert found.more == "The longer text."
+    }
+}
+
+test "the explanation follows what happened, not what the starter was meant to do" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        // two1 is meant to fail with type_mismatch.
+        explain_file("unbound_name", sound("no such name."))?
+        let o = refusal_of("[load] rejected unbound_name: x")
+        let .Some(found) = find(c, 2, o) else {
+            assert false
+            return
+        }
+        assert found.name == "unbound_name"
+        assert found.short.starts_with("What: no such name.")
+    }
+}
+
+test "a code without a file points at the topic's guide and guesses nothing" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let o = refusal_of("[check] rejected brand_new_code: something")
+        let .Some(found) = find(c, 3, o) else {
+            assert false
+            return
+        }
+        assert !found.known
+        assert found.guide == "std"
+        assert found.more == ""
+        assert found.short.contains("no explanation for `brand_new_code` yet")
+        assert found.short.contains("`blood guide traps`")
+    }
+}
+
+test "a damaged file counts as no file" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let o = refusal_of("[check] rejected type_mismatch: x")
+        for damaged in ["", "What: a.\nWhy: b.\nLook for: c.\n", "guide: std\n\nWhat: a.\nWhy: b.\n"] {
+            explain_file("type_mismatch", damaged)?
+            let .Some(found) = find(c, 0, o) else {
+                assert false
+                return
+            }
+            assert !found.known
+            assert found.guide == "language"
+        }
+    }
+}
+
+test "failures without a code are looked up by name" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let failed: Vec<(str, learn.outcome.Outcome)> = [
+            ("assert_failed", outcome_of("Failed", "blood failure: assert failed in one1:one1.a (one1.blood:3)\\n1 != 2\\n")),
+            ("assert_failed", outcome_of("Failed", "assertion_failed: 1 != 2")),
+            ("uncaught_failure", outcome_of("Failed", "blood failure: test one1.a returned error std.NotFound (tag 1)")),
+            ("uncaught_failure", outcome_of("Failed", "test returned an error")),
+            ("property_failed", outcome_of("Failed", "blood failure: assert failed in one1:one1.a (assert.blood:55)\\nexpected proved or sampled, got violated x")),
+            ("deadlock", outcome_of("Failed", "deadlock: fiber 0 parked")),
+            ("timeout", outcome_of("Timeout", "case timed out after 10000 ms")),
+        ]
+        for case in failed {
+            assert case.1.key == case.0
+            explain_file(case.0, sound("it happened."))?
+            let .Some(found) = find(c, 0, case.1) else {
+                assert false
+                return
+            }
+            assert found.known
+            assert found.name == case.0
+        }
+    }
+}
+
+test "a pass and a stopped run have nothing to explain" {
+    provide { std.sys.MemFs } {
+        let c = tiny()?
+        let report = read_report("{\"choices\":[{\"name\":\"one1.a\",\"observation\":{\"stop\":\"Complete\"}}],\"refusals\":[],\"exit_code\":0}", 0)
+        assert report.kind == .Passed
+        assert report.key == ""
+        assert find(c, 0, report) is .None
+        assert find(c, 0, learn.outcome.Outcome.new(.ToolFailed, "no blood")) is .None
+    }
+}
+
+test "verify hears everything that is wrong with a file" {
+    assert problems(sound("fine.")).is_empty()
+    assert problems("What: a.\nWhy: b.\nLook for: c.\n") == ["has no `guide:` line"]
+    assert problems("guide: loops\nWhat: a.\nWhy: b.\nLook for: c.\n") == ["`loops` is not a `blood guide` topic"]
+    assert problems("guide: std\nWhat: a.\nLook for: c.\n") == ["has no `Why:` entry"]
+    let long = "guide: std\nWhat: a.\nWhy: b.\nLook for: c.\n4\n5\n6\n7\n8\n"
+    assert problems(long) == ["the short part has 8 lines; the limit is 7"]
+    let wide: str = std.text.repeat("é", 96)
+    assert problems("guide: std\nWhat: $wide\nWhy: b.\nLook for: c.\n") == ["the short part has a line over 95 columns"]
+    let fits: str = std.text.repeat("é", 89)
+    assert problems("guide: std\nWhat: $fits\nWhy: b.\nLook for: c.\n").is_empty()
+}

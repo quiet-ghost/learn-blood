@@ -1,0 +1,48 @@
+// structs3: Changing a struct, or copying it with changes
+//
+// A method that changes the value it is called on puts `mut` before that parameter:
+//     fn Lamp.dim(mut lamp: Lamp) { lamp.level -= 1 }
+// The call looks as usual: `bedside.dim()`. Without `mut` a parameter can only be read, so the
+// signature tells you whether a function can change what you give it.
+//
+// To make a new value that differs from an old one in a few fields, name those fields and take
+// all the others from the old value with `..`:
+//     let bright = Lamp { level: 10, ..bedside }
+//
+// Your task: `add_time` should lengthen the timer of the oven it is called on. `with_fan`
+// should give a second setting that has the fan on and is otherwise the same as the first.
+
+namespace structs3
+
+struct Oven {
+    degrees: u64 = 180
+    fan: bool = false
+    minutes: u64 = 0
+}
+
+fn Oven.add_time(oven: Oven, extra: u64) {
+    oven.minutes += extra
+}
+
+fn Oven.with_fan(oven: Oven) -> Oven {
+    Oven { fan: true }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "time is added to the oven itself" {
+    let roast = Oven { degrees: 200, minutes: 30 }
+    roast.add_time(15)
+    roast.add_time(5)
+    assert roast.minutes == 50
+    assert roast.degrees == 200
+}
+
+test "the fan setting keeps everything else" {
+    let plain = Oven { degrees: 220, minutes: 25 }
+    let fanned = plain.with_fan()
+    assert fanned.fan
+    assert fanned.degrees == 220
+    assert fanned.minutes == 25
+    assert !plain.fan
+}

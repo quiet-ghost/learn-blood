@@ -1,0 +1,73 @@
+namespace learn.term
+
+priv fn keys_of(input: str) -> Vec<Key> {
+    let decoded = decode(input, true)
+    decoded.keys.clone()
+}
+
+test "letters and control bytes" {
+    assert keys_of("nq") == [Key.Char(110), Key.Char(113)]
+    assert keys_of("\r\n") == [Key.Enter, Key.Enter]
+    assert keys_of("\x03\x04") == [Key.CtrlC, Key.CtrlD]
+}
+
+test "arrows and paging are single keys, never letters" {
+    assert keys_of("\x1b[A\x1b[B\x1b[C\x1b[D") == [Key.Up, Key.Down, Key.Right, Key.Left]
+    assert keys_of("\x1bOA\x1bOF") == [Key.Up, Key.End]
+    assert keys_of("\x1b[5~\x1b[6~\x1b[1~\x1b[4~") == [Key.PageUp, Key.PageDown, Key.Home, Key.End]
+    assert keys_of("\x1b[1;5A") == [Key.Up]
+    assert keys_of("\x1b[15~x") == [Key.Other, Key.Char(120)]
+    assert keys_of("\x1b[[Ax") == [Key.Other, Key.Char(120)]
+    assert keys_of("\x1bn") == [Key.Other]
+}
+
+test "a split sequence waits for the rest" {
+    let part = decode("j\x1b[", false)
+    assert part.keys == [Key.Char(106)]
+    assert part.used == 1
+}
+
+test "a lone escape byte is the Esc key once nothing follows" {
+    let waiting = decode("\x1b", false)
+    assert waiting.used == 0
+    assert keys_of("\x1b") == [Key.Esc]
+    assert keys_of("\x1b\x1b[A") == [Key.Esc, Key.Up]
+}
+
+test "one non-ASCII character is one key" {
+    assert keys_of("é€") == [Key.Other, Key.Other]
+}
+
+priv fn window(cols: u64, rows: u64) -> Size { Size { cols, rows } }
+
+test "the first frame writes and clears every row of the window" {
+    let want = "\x1b[?2026h\x1b[1;1Ha\x1b[K\x1b[2;1Hb\x1b[K\x1b[3;1H\x1b[K\x1b[?2026l"
+    assert changes([], ["a", "b"], window(10, 3), true) == want
+}
+
+test "only the rows that changed are written" {
+    let want = "\x1b[?2026h\x1b[2;1Hc\x1b[K\x1b[?2026l"
+    assert changes(["a", "b"], ["a", "c"], window(10, 2), false) == want
+    assert changes(["a", "b"], ["a", "b"], window(10, 2), false) == ""
+}
+
+test "a row that is gone is cleared" {
+    let want = "\x1b[?2026h\x1b[2;1H\x1b[K\x1b[?2026l"
+    assert changes(["a", "b"], ["a"], window(10, 3), false) == want
+}
+
+test "a full row is not cleared after it, however it is styled" {
+    let want = "\x1b[?2026h\x1b[1;1H\x1b[1mabc\x1b[0m\x1b[?2026l"
+    assert changes([], ["\x1b[1mabc\x1b[0m"], window(3, 1), true) == want
+}
+
+test "rows below the window are not written" {
+    let want = "\x1b[?2026h\x1b[1;1Ha\x1b[K\x1b[?2026l"
+    assert changes([], ["a", "b"], window(10, 1), true) == want
+}
+
+test "a signal gives the status a shell would" {
+    assert signal_status(.Int) == 130
+    assert signal_status(.Term) == 143
+    assert signal_status(.Hup) == 129
+}

@@ -1,0 +1,61 @@
+// derives1: Derived traits at work
+//
+// `@derive(..)` above a struct writes trait implementations for you from its fields, so they
+// can't fall out of step when a field is added. You have used `Copy`, `Eq` and `Show`. Two
+// more matter for collections:
+//     `Hash`  lets a value be a map key or a set member (a key needs `Eq` as well)
+//     `Ord`   lets values be compared and sorted
+// A derived `Ord` compares the first field, and only if that is equal the next one, and so on:
+// the order in which you declare the fields is the order in which they matter.
+//     @derive(Copy, Eq, Ord)
+//     struct Date { year: u64, month: u64, day: u64 }
+//
+// Your task: a theatre keeps who booked which seat, and lists taken seats row by row, then by
+// number within the row. Get the program accepted and the list in that order.
+
+namespace derives1
+
+@derive(Copy, Eq, Hash, Ord, Show)
+struct Seat {
+    row: u64
+    number: u64
+}
+
+fn book(mut bookings: Map<Seat, str>, seat: Seat, name: str) -> bool {
+    if bookings.get_view(seat) is .Some(_) { return false }
+    bookings.insert(seat, name.clone())
+    true
+}
+
+fn taken(bookings: Map<Seat, str>) -> Vec<Seat> {
+    let seats: Vec<Seat> = []
+    // keys_view() lends the map's keys, in the order they were added, without copying the map.
+    for seat in bookings.keys_view() {
+        seats.push(seat)
+    }
+    seats.sort()
+    seats
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "a seat can be booked once" {
+    let bookings: Map<Seat, str> = Map.new()
+    assert book(mut bookings, Seat { row: 2, number: 7 }, "Lena")
+    assert !book(mut bookings, Seat { row: 2, number: 7 }, "Omar")
+    assert book(mut bookings, Seat { row: 7, number: 2 }, "Omar")
+}
+
+test "taken seats are listed row by row" {
+    let bookings: Map<Seat, str> = Map.new()
+    let _ = book(mut bookings, Seat { row: 3, number: 1 }, "Ada")
+    let _ = book(mut bookings, Seat { row: 1, number: 9 }, "Bo")
+    let _ = book(mut bookings, Seat { row: 1, number: 2 }, "Cam")
+    let seats = taken(bookings)
+    assert seats == [
+        Seat { row: 1, number: 2 },
+        Seat { row: 1, number: 9 },
+        Seat { row: 3, number: 1 },
+    ]
+    assert "${seats[0]}" == "Seat { row: 1, number: 2 }"
+}

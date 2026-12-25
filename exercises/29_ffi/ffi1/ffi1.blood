@@ -1,0 +1,53 @@
+// ffi1: Calling a C function
+//
+// Blood can call the functions of a C library, so decades of existing code are yours to use
+// without writing it again. An `extern service` lists the functions you want: Blood types
+// for the parameters and the result, and after `=` the name the function has in C.
+//     extern service Letters {
+//         fn upper(c: i32) -> i32 = "toupper"
+//     }
+// It is then used like any service: a function says `needs { Letters }` and calls
+// `Letters.upper(c)`, and `main` or a test says `provide { Letters }`. The file
+// `package.blood` beside this one must list each C name too, so that the C a package can
+// reach is written down in one place. That has been done for you.
+//
+// Blood cannot check your line against the C code: a wrong type gives nonsense when the
+// program runs, not an error message. C's `int` is Blood's `i32`.
+//
+// Your task: a thermostat asks how many degrees the room is from its setting, using the C
+// function `int abs(int n)`, which drops the sign. Declare it in `CLib`.
+
+namespace ffi1
+
+extern service CLib {
+    fn tolower(c: i32) -> i32 = "tolower"
+}
+
+/// The button pressed, as a small letter, so that "U" and "u" are one button.
+fn button(key: u8) -> u8 needs { CLib } {
+    CLib.tolower(key.to_i32()).to_u8()
+}
+
+/// Degrees between the room and its setting, in either direction.
+fn degrees_off(room: i32, setting: i32) -> i32 needs { CLib } {
+    CLib.abs(room - setting)
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "too cold and too warm are both a distance" {
+    provide { CLib } {
+        assert degrees_off(17, 21) == 4
+        assert degrees_off(24, 21) == 3
+        assert degrees_off(21, 21) == 0
+        assert degrees_off(-5, 18) == 23
+    }
+}
+
+test "a button works with or without shift" {
+    provide { CLib } {
+        // 85 is "U" and 117 is "u".
+        assert button(85) == 117
+        assert button(117) == 117
+    }
+}

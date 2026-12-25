@@ -1,0 +1,31 @@
+// testing1: Tests that catch mistakes
+//
+// A passing test only means something if a wrong version would fail it. Look for the places
+// where behaviour changes, and assert on both sides of each. For a rule such as "children
+// under 5 travel free", try ages 4 and 5, not just 3 and 30.
+//
+// Here the code is right and you write the test. The runner then breaks the code in a few
+// small ways, and your asserts must notice every one.
+//
+// The rules: up to 30 minutes of parking is free. A longer stay costs 200 cents for every
+// hour it has started, counted from arrival. One day never costs more than 900 cents.
+//
+// Your task: fill in the hole, then add asserts until no broken version gets through.
+
+namespace testing1
+
+const DAY_CAP: u64 = 900
+
+fn parking_fee(minutes: u64) -> u64 {
+    if minutes <= 30 { return 0 }
+    let hours = (minutes + 59) / 60
+    let fee = hours * 200
+    if fee > DAY_CAP { DAY_CAP } else { fee }
+}
+
+// --- Your tests ---
+
+test "parking fees" {
+    assert parking_fee(10) == 0
+    assert parking_fee(45) == (?1: u64)
+}

@@ -1,0 +1,46 @@
+// concurrency1: Tasks in a scope
+//
+// A task is a piece of work that can run alongside other work, so that two slow jobs need not
+// wait for each other. Work that is started and then forgotten is a classic source of bugs: it
+// may still be running, or have failed, and nobody notices. So tasks live in a `scope { .. }`
+// block, which does not end until every one of them has ended. `fork { .. }` starts a task
+// and gives you a handle. `join_ok` waits for a task that cannot fail and gives its result:
+//     scope {
+//         let task = fork { 21 * 2 }
+//         task.join_ok()
+//     }
+// A handle is `linear`: you must join it or cancel it, so no result gets lost by accident. A
+// function that forks says `needs { std.tasks.Tasks }`, the service that runs tasks. The
+// tests provide `Tasks.Deterministic`, which schedules them the same way on every run.
+//
+// Your task: a food truck adds up the food and the drinks in two tasks. Get `bill` accepted,
+// so that it returns the total of both.
+
+namespace concurrency1
+
+fn total(prices: [u64]) -> u64 {
+    let sum: u64 = 0
+    for price in prices {
+        sum += price
+    }
+    sum
+}
+
+fn bill(food: [u64], drinks: [u64]) -> u64 needs { std.tasks.Tasks } {
+    scope {
+        let eats = fork { total(food) }
+        let sips = fork { total(drinks) }
+        eats.join_ok() + sips.join_ok()
+    }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the bill covers both tabs" {
+    provide { std.tasks.Tasks.Deterministic } {
+        assert bill([8, 12], [3]) == 23
+        assert bill([5], [2, 2, 2]) == 11
+        assert bill([7], []) == 7
+        assert bill([], [4]) == 4
+    }
+}

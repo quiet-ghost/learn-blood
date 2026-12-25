@@ -1,0 +1,192 @@
+namespace learn.course
+
+/// A made-up course under `root`, shared by the tests of the other modules.
+pub fn write_tiny_course(root: str) needs { std.sys.Fs } fails { Error } {
+    tiny_file(root, "runner/package.blood", "Package { name: \"learn\", entry: \"learn.main\", toolchain: \"0.0.23\" }\n")?
+    tiny_file(root, "course/01_basics/topic.json", r#"{ "title": "Basics", "guide": "language", "exercises": [
+  { "name": "one1", "concept": "returning", "fails": "test" },
+  { "name": "add1", "concept": "tests", "fails": "test", "tests": "learner",
+    "mutants": [ { "find": "a + b", "replace": "a - b", "say": "add subtracts instead" } ] },
+  { "name": "two1", "concept": "types", "fails": "compile:type_mismatch" }
+] }"#)?
+    tiny_file(root, "course/02_more/topic.json", r#"{ "title": "More", "guide": "std", "exercises": [
+  { "name": "many1", "concept": "files", "fails": "trap:bounds_check" }
+] }"#)?
+    tiny_exercise(root, "01_basics/one1", r#"// one1: Return one
+//
+// Your task: make `one` return 1.
+
+namespace one1
+
+fn one() -> u64 { 0 }
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "one is one" {
+    assert one() == 1
+}
+"#)?
+    tiny_exercise(root, "01_basics/add1", r#"// add1: Write a test
+//
+// Your task: test `add` so that a broken one is noticed.
+
+namespace add1
+
+fn add(a: u64, b: u64) -> u64 { a + b }
+"#)?
+    tiny_exercise(root, "01_basics/two1", r#"// two1: Types
+//
+// Your task: return a number.
+
+namespace two1
+
+fn two() -> u64 { "2" }
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "two is two" {
+    assert two() == 2
+}
+"#)?
+    let many = r#"// many1: Two files
+//
+// Your task: stay inside the list.
+
+namespace many1
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "last" {
+    assert last() == 3
+}
+"#
+    for which in ["starter", "solution"] {
+        tiny_file(root, "course/02_more/many1/$which/many1.blood", many)?
+        tiny_file(root, "course/02_more/many1/$which/list.blood", "namespace many1\n\nfn last() -> u64 { 3 }\n")?
+        tiny_file(root, "course/02_more/many1/$which/package.blood", "Package { name: \"many1\", caps: [], toolchain: \"{{toolchain}}\" }\n")?
+    }
+    tiny_file(root, "course/02_more/many1/hint.md", "Count from zero.\n")?
+    tiny_file(root, "course/02_more/many1/learned.md", "Lists count from zero.\n")?
+    for name in ["assert_failed", "type_mismatch", "bounds_check"] {
+        tiny_file(root, "course/explanations/$name.md", "guide: language\n\nWhat: w.\nWhy: y.\nLook for: l.\n\n---\nMore on $name.\n")?
+    }
+}
+
+priv fn tiny_exercise(root: str, slug: str, source: str) needs { std.sys.Fs } fails { Error } {
+    tiny_file(root, "course/$slug/starter.blood", source)?
+    tiny_file(root, "course/$slug/solution.blood", source)?
+    tiny_file(root, "course/$slug/hint.md", "Read the test.\n")?
+    tiny_file(root, "course/$slug/learned.md", "The test says what to return.\n")?
+}
+
+priv fn tiny_file(root: str, rel: str, text: str) needs { std.sys.Fs } fails { Error } {
+    write_file(std.path.join(root, rel), text)?
+}
+
+test "loads topics and exercises in course order" {
+    provide { std.sys.MemFs } {
+        write_tiny_course("/p")?
+        let c = load("/p")?
+        assert c.toolchain == "0.0.23"
+        assert c.topics.len() == 2
+        assert c.topics[1].first == 3
+        assert c.topics[1].count == 1
+        assert c.exercises.len() == 4
+        assert c.exercises[0].name == "one1"
+        assert c.exercises[0].expected == Expected.Test
+        assert c.exercises[1].learner_tests
+        assert c.exercises[1].mutants.len() == 1
+        assert c.index_of("two1") == .Some(2)
+        assert c.index_of("nope") == .None
+        assert c.exercises[3].multi_file
+        assert c.exercises[3].open == "many1.blood"
+        assert c.open_path(0) == "exercises/01_basics/one1/one1.blood"
+        assert c.source_dir(0) == "course/01_basics/one1"
+        assert c.solution_path(0) == "course/01_basics/one1/solution.blood"
+        assert c.solution_path(3) == "course/02_more/many1/solution/"
+        assert c.hint(3)? == "Count from zero.\n"
+    }
+}
+
+test "a misspelt key in a topic file is refused" {
+    provide { std.sys.MemFs } {
+        write_tiny_course("/p")?
+        write_file("/p/course/02_more/topic.json", r#"{ "title": "More", "guide": "std", "exercise": [] }"#)?
+        let refused = try {
+            let _ = load("/p")?
+            false
+        } catch {
+            Error { text } => text.contains("02_more/topic.json")
+        }
+        assert refused
+    }
+}
+
+test "a name that could leave its folder is refused" {
+    provide { std.sys.MemFs } {
+        write_tiny_course("/p")?
+        write_file("/p/course/02_more/topic.json", r#"{ "title": "More", "guide": "std", "exercises": [
+  { "name": "../x", "concept": "c", "fails": "test" } ] }"#)?
+        let refused = try {
+            let _ = load("/p")?
+            false
+        } catch {
+            Error { text } => text.contains("lower-case")
+        }
+        assert refused
+    }
+}
+
+test "the after-pass note is trimmed, and a lesson is found by its topic" {
+    provide { std.sys.MemFs } {
+        write_tiny_course("/p")?
+        let c = load("/p")?
+        assert c.learned(0) == .Some("The test says what to return.")
+        std.sys.Fs.remove("/p/course/01_basics/one1/learned.md")?
+        assert c.learned(0) == .None
+        write_file("/p/course/01_basics/add1/learned.md", " \n")?
+        assert c.learned(1) == .None
+        assert c.lesson_path(3) == "exercises/02_more/README.md"
+        let refused = try {
+            let _ = c.lesson(3)?
+            false
+        } catch {
+            Error { text } => text.contains("exercises/02_more/README.md")
+        }
+        assert refused
+        write_file("/p/exercises/02_more/README.md", "# More\n")?
+        assert c.lesson(3)? == "# More\n"
+    }
+}
+
+test "rules are read from the topic file, and an empty one is refused" {
+    provide { std.sys.MemFs } {
+        write_tiny_course("/p")?
+        write_file("/p/course/02_more/topic.json", r#"{ "title": "More", "guide": "std", "exercises": [
+  { "name": "many1", "concept": "files", "fails": "test",
+    "rules": [ { "must": "fn last", "say": "keep it" }, { "not": ".clone()", "say": "no copy" } ] } ] }"#)?
+        let c = load("/p")?
+        assert c.exercises[3].rules.len() == 2
+        assert c.exercises[3].rules[0].must == "fn last"
+        assert c.exercises[3].rules[1].must_not == ".clone()"
+        assert c.exercises[0].rules.len() == 0
+        write_file("/p/course/02_more/topic.json", r#"{ "title": "More", "guide": "std", "exercises": [
+  { "name": "many1", "concept": "files", "fails": "test", "rules": [ { "say": "nothing" } ] } ] }"#)?
+        let refused = try {
+            let _ = load("/p")?
+            false
+        } catch {
+            Error { text } => text.contains("needs `must` or `not`")
+        }
+        assert refused
+    }
+}
+
+test "reads and replaces the pin of a manifest" {
+    let manifest = "Package { name: \"x\", toolchain: \"0.0.1\" }\n"
+    assert pin_of(manifest) == .Some("0.0.1")
+    assert with_pin(manifest, "0.0.23") == "Package { name: \"x\", toolchain: \"0.0.23\" }\n"
+    assert pin_of("Package { name: \"x\" }") == .None
+    let noted = "// toolchain: \"old\"\nWorkspace {\n    toolchain: \"0.0.1\"\n}\n"
+    assert with_pin(noted, "0.0.23") == "// toolchain: \"old\"\nWorkspace {\n    toolchain: \"0.0.23\"\n}\n"
+}

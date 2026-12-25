@@ -1,0 +1,229 @@
+// The terminal: raw mode, keys, signals, size and drawing frames.
+namespace learn.term
+
+priv const ENTER_SCREEN: str = "\x1b[?1049h\x1b[?25l"
+priv const LEAVE_SCREEN: str = "\x1b[?25h\x1b[?1049l"
+
+@derive(Copy)
+pub struct Size { pub cols: u64, pub rows: u64 }
+
+pub linear struct Term {
+    watcher: std.sys.SignalWatcher,
+    poller: std.sys.Poller,
+    mode: std.sys.TtyMode,
+    pending: Vec<u8>,
+    // The rows on screen and the size they were drawn for; .None means nothing is known.
+    shown: Vec<str>,
+    drawn_at: Option<Size>,
+}
+
+// Every successful `open` must be matched by `close`, which puts the terminal back.
+pub fn Term.open() -> Term needs { std.sys.Host } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+    // Watched before raw mode, so a signal can't kill the program while the terminal is raw.
+    let watcher = std.sys.Signals.open([
+        std.sys.Signal.Int,
+        std.sys.Signal.Term,
+        std.sys.Signal.Hup,
+        std.sys.Signal.Quit,
+    ])?
+    let mode: std.sys.TtyMode = try {
+        raw_mode()?
+    } catch {
+        e => {
+            drop_watcher(move watcher)
+            fail e
+        },
+    }
+    let _ = put(ENTER_SCREEN)
+    Term { watcher, poller, mode, pending: [], shown: [], drawn_at: .None }
+}
+
+pub fn close(move t: Term) needs { std.sys.Host } {
+    let Term { watcher, poller, mode, .. } = move t
+    let _ = put(LEAVE_SCREEN)
+    restore_mode(mode)
+    // Nothing to do if closing fails: the program is leaving the terminal.
+    let _ = (try std.sys.Poll.close(mut poller)).is_ok()
+    drop_watcher(move watcher)
+}
+
+// Hands the terminal to another program; `take_back` undoes it.
+pub fn lend(t: Term) needs { std.sys.Host } {
+    let _ = put(LEAVE_SCREEN)
+    restore_mode(t.mode)
+}
+
+pub fn take_back(mut t: Term) -> bool needs { std.sys.Host } {
+    let ok: bool = try {
+        let _ = raw_mode()?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = put(ENTER_SCREEN)
+    t.drawn_at = .None
+    t.pending.clear()
+    ok
+}
+
+priv fn raw_mode() -> std.sys.TtyMode needs { std.sys.Host } fails { std.sys.IoError } {
+    let stdin = std.os.from_raw(0)
+    defer release(move stdin)
+    std.sys.Tty.raw_mode(stdin)?
+}
+
+priv fn restore_mode(mode: std.sys.TtyMode) needs { std.sys.Host } {
+    let stdin = std.os.from_raw(0)
+    // The launcher restores the mode again, so a failure here needs no handling.
+    let _ = (try std.sys.Tty.restore(stdin, mode)).is_ok()
+    release(move stdin)
+}
+
+// Standard descriptors are borrowed, never closed.
+priv fn release(move fd: std.os.Fd) {
+    let _ = std.os.into_raw(move fd)
+}
+
+pub fn drop_watcher(move watcher: std.sys.SignalWatcher) needs { std.sys.Host } {
+    // A failed close has no remedy, and the process exit releases the watcher.
+    let _ = (try std.sys.Signals.close(move watcher)).is_ok()
+}
+
+pub fn put(text: str) -> bool needs { std.sys.Host } {
+    try {
+        std.sys.Stdio.write_out(text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+pub fn size() -> Size needs { std.sys.Host } {
+    let stdout = std.os.from_raw(1)
+    let cols: u64 = 0
+    let rows: u64 = 0
+    try {
+        let got = std.sys.Tty.winsize(stdout)?
+        cols = got.cols.to_u64()
+        rows = got.rows.to_u64()
+    } catch {
+        std.sys.IoError { .. } => {
+            cols = 0
+        },
+    }
+    release(move stdout)
+    Size { cols: if cols == 0 { 80 } else { cols }, rows: if rows == 0 { 24 } else { rows } }
+}
+
+// The keys typed so far, waiting at most `wait_ns` for some.
+pub fn read_keys(mut t: Term, wait_ns: u64) -> Vec<Key> needs { std.sys.Host } {
+    let events: Vec<std.sys.PollEvent> = []
+    let ready: u64 = try {
+        std.sys.Poll.wait(mut t.poller, mut events, .Some(wait_ns))?
+    } catch {
+        std.sys.IoError { .. } => 0
+    }
+    if ready == 0 {
+        // Nothing followed, so a waiting escape byte was the Esc key.
+        let flushed = decode(t.pending, true)
+        t.pending.clear()
+        return flushed.keys.clone()
+    }
+    let got = std.bytes.Bytes.new()
+    let count: u64 = try {
+        std.sys.Stdio.read_in(mut got)?
+    } catch {
+        std.sys.IoError { .. } => 0
+    }
+    if count == 0 { return [Key.Closed] }
+    for b in got.view_of() { t.pending.push(b) }
+    let decoded = decode(t.pending, false)
+    let rest: Vec<u8> = []
+    for i in decoded.used..t.pending.len() { rest.push(t.pending[i]) }
+    t.pending = rest
+    decoded.keys.clone()
+}
+
+// Takes one pending signal. Int, Term, Hup and Quit all mean stop.
+pub fn quit_requested(t: Term) -> bool needs { std.sys.Host } {
+    try {
+        std.sys.Signals.try_recv(t.watcher)?.is_some()
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+// For the commands that print and exit: the signals that should stop them.
+pub fn watch_stop_signals() -> std.sys.SignalWatcher needs { std.sys.Host } fails { std.sys.IoError } {
+    std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup])?
+}
+
+// The exit status a waiting signal asks for, if one is waiting.
+pub fn stop_status(watcher: std.sys.SignalWatcher) -> Option<u8> needs { std.sys.Host } {
+    let got: Option<std.sys.Signal> = try {
+        std.sys.Signals.try_recv(watcher)?
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    if got is .Some(signal) { .Some(signal_status(signal)) } else { .None }
+}
+
+// 128 and the signal's number, as a shell reports it.
+pub fn signal_status(signal: std.sys.Signal) -> u8 {
+    match signal {
+        .Hup => 129,
+        .Int => 130,
+        .Quit => 131,
+        .Usr1 => 138,
+        .Usr2 => 140,
+        .Term => 143,
+    }
+}
+
+// Drops the signals a foreground program left behind. Ctrl-C there was meant for it,
+// but Term and Hup still mean stop.
+pub fn stop_after_lending(t: Term) -> bool needs { std.sys.Host } {
+    let stop = false
+    while true {
+        let got: Option<std.sys.Signal> = try {
+            std.sys.Signals.try_recv(t.watcher)?
+        } catch {
+            std.sys.IoError { .. } => .None
+        }
+        let .Some(signal) = got else { break }
+        if signal is .Term | .Hup { stop = true }
+    }
+    stop
+}
+
+// What has to be written to turn the rows `before` into `lines`, "" for nothing. With `all`
+// every row of the window is written. A row is written first and then cleared to its end,
+// so nothing blinks; clearing after a full row would erase its last column.
+pub fn changes(before: Vec<str>, lines: Vec<str>, at: Size, all: bool) -> str {
+    let out: str = ""
+    for i in 0..at.rows {
+        let line: str = if i < lines.len() { lines[i].clone() } else { "" }
+        let old: str = if i < before.len() { before[i].clone() } else { "" }
+        if !all && line == old { continue }
+        let number = i + 1
+        out.push("\x1b[$number;1H")
+        out.push(line)
+        if learn.style.text_width(learn.style.clean(line)) < at.cols { out.push("\x1b[K") }
+    }
+    if out.is_empty() { return out }
+    "\x1b[?2026h$out\x1b[?2026l"
+}
+
+pub fn draw(mut t: Term, lines: Vec<str>, at: Size) needs { std.sys.Host } {
+    let same_size = if t.drawn_at is .Some(last) { last.cols == at.cols && last.rows == at.rows } else { false }
+    let text = changes(t.shown, lines, at, !same_size)
+    if text.is_empty() { return }
+    if put(text) {
+        t.shown = lines.clone()
+        t.drawn_at = .Some(at)
+    } else {
+        t.drawn_at = .None
+    }
+}

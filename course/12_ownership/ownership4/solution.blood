@@ -1,0 +1,49 @@
+// ownership4: `clone`
+//
+// `.clone()` makes a second, separate value with its own owner. Changing one leaves the other
+// alone. Writing `let b = a` for one of these structs does not make another.
+//     let spare = key.clone()
+// You need a clone when two things must each keep a value. You don't need one to read a value,
+// to lend it to a function, to copy a number out of it, or to move it to its one next owner.
+// Each clone costs time and memory, so write one only where there really are two owners.
+//
+// Your task: a cafe's menu lists a drink at its usual price and again at a happy hour price.
+// `discounted` makes the cheaper offer out of the one it is given. Get both onto the menu.
+
+namespace ownership4
+
+struct Offer {
+    drink: str,
+    cents: u64,
+}
+
+struct Menu {
+    usual: Offer,
+    happy_hour: Offer,
+}
+
+fn discounted(move offer: Offer, off: u64) -> Offer {
+    Offer { drink: offer.drink, cents: offer.cents - off }
+}
+
+fn menu_for(drink: str, cents: u64, off: u64) -> Menu {
+    let usual = Offer { drink: "$drink", cents: cents }
+    let cheaper = discounted(usual.clone(), off)
+    Menu { usual: usual, happy_hour: cheaper }
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the happy hour price is lower and the usual one stays" {
+    let menu = menu_for("tea", 300, 50)
+    assert menu.usual.cents == 300
+    assert menu.happy_hour.cents == 250
+    assert menu.usual.drink == "tea"
+    assert menu.happy_hour.drink == "tea"
+}
+
+test "a discount of nothing, and one of everything" {
+    assert menu_for("cocoa", 420, 0).happy_hour.cents == 420
+    assert menu_for("water", 100, 100).happy_hour.cents == 0
+    assert menu_for("water", 100, 100).usual.cents == 100
+}

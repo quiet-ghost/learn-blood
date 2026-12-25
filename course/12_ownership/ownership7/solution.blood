@@ -1,0 +1,46 @@
+// ownership7: Returning a view
+//
+// A function can lend back part of what it borrowed. Its return type says so with `view`:
+//     fn area_code(number: str) -> view str { number[0..3] }
+// The caller gets a look into its own text, and nothing is copied. So when Blood offers `move`
+// or `.clone()` for something you only want to show the caller, lending is a third choice.
+//
+// Text built inside the function is different. The function is its only owner and frees it on
+// the way out, so there is nothing left to look at. Return it as a plain `str`, which moves it
+// to the caller.
+//
+// Your task: an address book shows a contact's surname and a line for an envelope. Give each
+// function the return type that fits what it hands back, without copying the surname.
+
+namespace ownership7
+
+struct Contact {
+    first: str,
+    last: str,
+}
+
+fn surname(contact: Contact) -> view str {
+    contact.last
+}
+
+fn envelope_line(contact: Contact) -> str {
+    let line: str = contact.first.clone()
+    line.push(" ")
+    line.push(contact.last)
+    line
+}
+
+// --- Tests: read them, but leave them as they are. ---
+
+test "the surname comes from the contact, which keeps it" {
+    let contact = Contact { first: "Ada", last: "Lovelace" }
+    assert surname(contact) == "Lovelace"
+    assert contact.last == "Lovelace"
+}
+
+test "the envelope line is new text" {
+    let contact = Contact { first: "Katherine", last: "Johnson" }
+    assert envelope_line(contact) == "Katherine Johnson"
+    assert surname(contact) == "Johnson"
+    assert envelope_line(Contact { first: "", last: "" }) == " "
+}
