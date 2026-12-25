@@ -1,0 +1,289 @@
+// Real processes. Everything a test started is cleared away before its first assert.
+namespace learn.process
+
+/// Generous, for slow machines.
+priv const FIND_NS: u64 = 20_000_000_000
+priv const STOP_WITHIN_NS: u64 = 5_000_000_000
+
+/// What one stop did.
+@derive(Copy)
+priv struct Trial {
+    /// How many of the awaited processes were running when it was stopped.
+    found: u64
+    /// Processes seen before the stop that were still alive after it.
+    left: u64
+    took_ns: u64
+}
+
+priv fn shell(script: str, timeout_ns: u64) -> std.sys.Command {
+    let command = std.sys.command("/bin/sh")
+    command.args = ["-c", script.clone()]
+    command.timeout_ns = timeout_ns
+    command
+}
+
+/// Everything under `root` right now, found without signalling anything.
+priv fn seen_below(root: u32) -> Vec<ProcessEntry> needs { std.sys.Fs, std.sys.Process } {
+    look_below(root, native_source()) ?? []
+}
+
+/// A test program of a `blood test`, running in a process group that isn't Blood's.
+priv fn is_test_program(pid: u32, blood: u32) -> bool needs { std.sys.Process } {
+    let command = std.sys.command("/bin/ps")
+    command.args = ["-o", "pgid=", "-o", "comm=", "-p", "$pid"]
+    command.timeout_ns = 1_000_000_000
+    let text: str = try {
+        std.sys.Process.run_status(command)?.stdout.clone()
+    } catch {
+        std.sys.IoError { .. } => return false
+    }
+    let words = std.text.split_whitespace(text)
+    if words.len() < 2 { return false }
+    words[1].contains("cohort.bin") && (std.num.parse_u64(words[0]) ?? 0) != blood.to_u64()
+}
+
+priv fn awaited(seen: Vec<ProcessEntry>, root: u32, programs: bool) -> u64 needs { std.sys.Process } {
+    if !programs { return seen.len() }
+    let count: u64 = 0
+    for entry in seen {
+        if is_test_program(entry.pid, root) { count += 1 }
+    }
+    count
+}
+
+/// Waits for `want` of the awaited processes, puts all that are below `root` in `seen` and answers
+/// how many of the awaited there were. Counted once: a second `ps` could fail on a busy machine.
+priv fn wait_below(root: u32, want: u64, programs: bool, mut seen: Vec<ProcessEntry>) -> u64
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let give_up = std.sys.Clock.now() + FIND_NS
+    loop {
+        seen = seen_below(root)
+        let found = awaited(seen, root, programs)
+        if found >= want || std.sys.Clock.now() >= give_up { break found }
+        std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+    }
+}
+
+/// Those of `seen` that are still alive.
+priv fn left_of(seen: Vec<ProcessEntry>) -> Vec<ProcessEntry>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let runner = std.sys.Process.pid()
+    let tables = Tables { source: native_source() }
+    let table = read_by(mut tables, runner, std.sys.Clock.now()) ?? []
+    still_running(table, seen, runner)
+}
+
+/// Waits a moment for processes that were sent SIGKILL and not waited for.
+priv fn settle(seen: Vec<ProcessEntry>, patience_ns: u64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let until = std.sys.Clock.now() + patience_ns
+    while std.sys.Clock.now() < until && left_of(seen).len() > 0 {
+        std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+    }
+}
+
+/// Kills what a failed stop left behind, and answers how many there were.
+priv fn sweep(seen: Vec<ProcessEntry>) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let left = left_of(seen)
+    for entry in left {
+        let _ = signal(entry.pid, std.sys.SIGKILL)
+    }
+    left.len()
+}
+
+priv fn entry_of(pid: u32) -> Vec<ProcessEntry> needs { std.sys.Fs, std.sys.Process } {
+    let tables = Tables { source: native_source() }
+    let found: Vec<ProcessEntry> = []
+    let table = read_table(mut tables, pid) ?? []
+    if entry_in(table, pid) is .Some(entry) { found.push(entry) }
+    found
+}
+
+/// Stops with `allow_ns` for it. 0 is a deadline that has passed, which gives up at once.
+priv fn stop_trial(move running: Running, mut tables: Tables, allow_ns: u64, want: u64, programs: bool)
+    -> Trial needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let root = std.sys.IoChild.pid(running.child)
+    let seen: Vec<ProcessEntry> = []
+    let found = wait_below(root, want, programs, mut seen)
+    let patience: u64 = if allow_ns == 0 { STOP_WITHIN_NS } else { 0 }
+    let began = std.sys.Clock.now()
+    // The descendants alone first: `stop` also kills Blood's group, which would hide a miss.
+    end_descendants(root, mut tables, began.saturating_add(allow_ns))
+    settle(seen, patience)
+    let missed = left_of(seen).len()
+    for entry in entry_of(root) {
+        seen.push(entry)
+    }
+    stop_from(move running, mut tables, std.sys.Clock.now().saturating_add(allow_ns))
+    let took_ns = std.sys.Clock.now() - began
+    settle(seen, patience)
+    Trial { found, left: missed + sweep(seen), took_ns }
+}
+
+priv fn two_sleeps(mut tables: Tables, allow_ns: u64) -> Trial
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    let running = start(shell("sleep 300 & sleep 300 & wait", 60_000_000_000))?
+    stop_trial(move running, mut tables, allow_ns, 2, false)
+}
+
+/// Two tests, so Blood runs them side by side. Each ends by itself after 40 s, should the runner
+/// and Blood's own time limit both be gone.
+priv fn looping_tests() -> str {
+    r#"namespace spin
+
+test "spins" {
+    provide { std.sys.Clock.Live } {
+        let end = std.sys.Clock.now() + 40_000_000_000
+        while std.sys.Clock.now() < end {}
+    }
+}
+
+test "sleeps" {
+    provide { std.sys.Clock.Live } {
+        let end = std.sys.Clock.now() + 40_000_000_000
+        while std.sys.Clock.now() < end {
+            std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+        }
+    }
+}
+"#
+}
+
+/// `blood test` of the looping package in `root`, with its scratch folders in there too.
+/// All runs on a machine share Blood's job slots, and with other tests beside it this one could get
+/// a single slot and run its two tests in turn. So it takes no part in that: two jobs of its own.
+priv fn blood_in(root: str) -> std.sys.Command needs { std.sys.Env } {
+    let env: Vec<str> = ["TMPDIR=$root/tmp", "BLOOD_TOOLCHAIN_AUTO=0", "BLOOD_JOBSERVER=off", "BLOOD_JOBS=2"]
+    let replaced: Vec<str> = ["", "TMPDIR", "BLOOD_TOOLCHAIN_AUTO", "BLOOD_JOBSERVER", "BLOOD_JOBS"]
+    for pair in std.sys.Env.vars() {
+        if !replaced.contains(pair.0) { env.push("${pair.0}=${pair.1}") }
+    }
+    let command = std.sys.command("blood")
+    command.args = ["--db", "$root/db", "test", "--json", "--timeout", "30"]
+    command.cwd = "$root/package"
+    command.env = .Some(env)
+    command.timeout_ns = 60_000_000_000
+    command
+}
+
+priv fn looping_check(mut tables: Tables, allow_ns: u64) -> Trial
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock }
+    fails { std.sys.IoError, learn.course.Error } {
+    let dir: std.r#test.TempDir = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let root: str = std.r#test.TempDir.path(dir)
+    std.sys.Fs.make_dir_all("$root/tmp")?
+    learn.course.write_file("$root/package/package.blood", "Package { name: \"spin\", toolchain: \"0.0.23\" }\n")?
+    learn.course.write_file("$root/package/spin_tests.blood", looping_tests())?
+    let running = start(blood_in(root))?
+    stop_trial(move running, mut tables, allow_ns, 2, true)
+}
+
+@target(os: "linux")
+@timeout(ms: 60000)
+test "stop ends a shell and both its children, by /proc" {
+    provide { std.sys.Host } {
+        let tables = Tables { source: .Proc }
+        let trial = two_sleeps(mut tables, give_up_ns(.Proc))?
+        assert trial.found == 2
+        assert trial.left == 0
+    }
+}
+
+@timeout(ms: 60000)
+test "stop ends a shell and both its children, by ps" {
+    provide { std.sys.Host } {
+        let tables = Tables { source: .Ps }
+        let trial = two_sleeps(mut tables, give_up_ns(.Ps))?
+        assert trial.found == 2
+        assert trial.left == 0
+    }
+}
+
+@target(os: "linux")
+@timeout(ms: 90000)
+test "stop ends Blood's looping test programs, by /proc" {
+    provide { std.sys.Host } {
+        let tables = Tables { source: .Proc }
+        let trial = looping_check(mut tables, give_up_ns(.Proc))?
+        assert trial.found >= 2
+        assert trial.left == 0
+        assert trial.took_ns < STOP_WITHIN_NS
+    }
+}
+
+@timeout(ms: 90000)
+test "stop ends Blood's looping test programs, by ps" {
+    provide { std.sys.Host } {
+        let tables = Tables { source: .Ps }
+        let trial = looping_check(mut tables, give_up_ns(.Ps))?
+        assert trial.found >= 2
+        assert trial.left == 0
+        assert trial.took_ns < STOP_WITHIN_NS
+    }
+}
+
+@target(os: "linux")
+@timeout(ms: 60000)
+test "a stop out of time still ends a shell's children, by /proc" {
+    provide { std.sys.Host } {
+        let tables = Tables { source: .Proc }
+        let trial = two_sleeps(mut tables, 0)?
+        assert trial.found == 2
+        assert trial.left == 0
+    }
+}
+
+@timeout(ms: 60000)
+test "a stop out of time still ends a shell's children, by ps" {
+    provide { std.sys.Host } {
+        let tables = Tables { source: .Ps }
+        let trial = two_sleeps(mut tables, 0)?
+        assert trial.found == 2
+        assert trial.left == 0
+    }
+}
+
+@target(os: "linux")
+@timeout(ms: 90000)
+test "a stop out of time still ends looping test programs, by /proc" {
+    provide { std.sys.Host } {
+        let tables = Tables { source: .Proc }
+        let trial = looping_check(mut tables, 0)?
+        assert trial.found >= 2
+        assert trial.left == 0
+    }
+}
+
+@timeout(ms: 90000)
+test "a stop out of time still ends looping test programs, by ps" {
+    provide { std.sys.Host } {
+        let tables = Tables { source: .Ps }
+        let trial = looping_check(mut tables, 0)?
+        assert trial.found >= 2
+        assert trial.left == 0
+    }
+}
+
+@target(os: "linux")
+@timeout(ms: 60000)
+test "a table that can't be read at first is read again, by /proc" {
+    provide { std.sys.Host } {
+        let tables = Tables { source: .Proc, unreadable: 5 }
+        let trial = two_sleeps(mut tables, give_up_ns(.Proc))?
+        assert tables.unreadable == 0
+        assert trial.found == 2
+        assert trial.left == 0
+    }
+}
+
+@timeout(ms: 60000)
+test "a table that can't be read at first is read again, by ps" {
+    provide { std.sys.Host } {
+        let tables = Tables { source: .Ps, unreadable: 5 }
+        let trial = two_sleeps(mut tables, give_up_ns(.Ps))?
+        assert tables.unreadable == 0
+        assert trial.found == 2
+        assert trial.left == 0
+    }
+}

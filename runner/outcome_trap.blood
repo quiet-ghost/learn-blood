@@ -38,6 +38,11 @@ priv fn crashed(title: str, detail: str, lines: Vec<str>, context: Context) -> F
         if learner_frame(lines, context) is .Some(name) { text.push("\n  in: $name") }
         return Failure { kind: .Trap, code: "stack_overflow", key: "stack_overflow", text }
     }
+    // 9 is SIGKILL and 24 is SIGXCPU: the system ended the test, so no code is to blame.
+    if detail.starts_with("signal 9:") || detail.starts_with("signal 24:") {
+        let text = "$title was stopped by the system${signal_note(detail)}, because it used too much processor time or memory.\nA loop may never end: check that every loop moves towards its exit."
+        return Failure { kind: .Timeout, code: "", key: "timeout", text }
+    }
     let text = "$title crashed${signal_note(detail)}."
     Failure { kind: .Trap, code: "crash", key: "crash", text }
 }
@@ -57,6 +62,8 @@ priv fn explained(code: str) -> str {
 }
 
 priv fn trap_meaning(code: str) -> str {
+    // The runner limits a check's memory, so this is what that limit looks like.
+    if code == "arena_out_of_memory" { return "the code asked for more memory than a check may use, 2 GB" }
     if code == "integer_overflow" { return "a result did not fit in its integer type" }
     if code == "bounds_check" { return "an index was past the end" }
     if code == "division_by_zero" { return "a number was divided by zero" }

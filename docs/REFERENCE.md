@@ -89,6 +89,14 @@ default version.
 **An exercise uses the `verify` package.** `testing4`, `testing7` and `capstone4` do. The runner
 downloads it by itself the first time one of them is checked, which needs a network connection once.
 
+**Limits on a check.** So that a mistake such as an endless loop can't take over your computer, each
+test gets ten seconds and all of a check two minutes. Each process of a check may also use 180 seconds
+of processor time and 2 GB of memory (the memory limit works on Linux only). Stopping a check (a save,
+`q`, Ctrl-C, closing the window) ends everything it started. If the runner itself is killed with
+`kill -9`, Blood finishes its check by itself and ends each test at its ten seconds. To stop
+the runner from another terminal, send the signal to `.learn-blood/bin/learn`, not to the
+`learn-blood` script, which only waits for it: `pkill -f .learn-blood/bin/learn`.
+
 **Disk use.** `.learn-blood/` grows to a few hundred MB. Everything in it is safe to delete, but it
 also holds your progress. To keep that, delete everything except `progress.json` while the runner
 isn't running:

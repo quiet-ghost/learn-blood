@@ -1,0 +1,241 @@
+/// Reading the process table and picking from it. Nothing here signals anything.
+namespace learn.process
+
+priv const PS_LIMIT_NS: u64 = 1_000_000_000
+
+/// Where the process table is read from: `/proc` on Linux, `ps` elsewhere.
+@derive(Copy)
+priv enum TableSource { Proc, Ps }
+
+@derive(Copy)
+priv struct Tables {
+    source: TableSource
+    /// For tests: how many reads answer nothing first.
+    unreadable: u64 = 0
+}
+
+/// One process in the table.
+@derive(Copy)
+priv struct ProcessEntry {
+    pid: u32
+    ppid: u32
+    /// The state's letter: `Z` zombie, `T` stopped.
+    state: u8
+    /// When it started, which with the pid names one process. Only compared for equality.
+    start: u64
+}
+
+/// One `/proc` stat file.
+@derive(Copy)
+priv enum Stat {
+    /// There is no such process.
+    Gone
+    /// Someone else's, which we may not read.
+    Hidden
+    /// Still there for all we know.
+    Unknown
+    Listed { entry: ProcessEntry }
+}
+
+priv fn native_source() -> TableSource {
+    if std.os.linux() { .Proc } else { .Ps }
+}
+
+/// The whole table. `.None` when it can't be read, or doesn't show `listed`, a process that is
+/// sure to be there: an unreadable table never means "no children".
+priv fn read_table(mut tables: Tables, listed: u32) -> Option<Vec<ProcessEntry>>
+    needs { std.sys.Fs, std.sys.Process } {
+    if tables.unreadable > 0 {
+        tables.unreadable -= 1
+        return .None
+    }
+    let read: Option<Vec<ProcessEntry>> = match tables.source {
+        .Proc => proc_table(),
+        .Ps => ps_table(),
+    }
+    let table: Vec<ProcessEntry> = read ?? return .None
+    if entry_in(table, listed) is .None { return .None }
+    .Some(table)
+}
+
+/// Reads until a table comes: at least three times, and on for as long as there is time.
+priv fn read_by(mut tables: Tables, listed: u32, deadline: u64) -> Option<Vec<ProcessEntry>>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    loop (tried: u64 = 1) {
+        let table = read_table(mut tables, listed)
+        if table is .Some(_) || (tried >= 3 && std.sys.Clock.now() >= deadline) { break table }
+        std.sys.Clock.sleep(std.time.Duration { ns: POLL_NS })
+        continue(tried + 1)
+    }
+}
+
+priv fn proc_table() -> Option<Vec<ProcessEntry>> needs { std.sys.Fs } {
+    let names: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list("/proc")?
+    } catch {
+        std.sys.IoError { .. } => return .None
+    }
+    let table: Vec<ProcessEntry> = []
+    for item in names {
+        let pid = std.num.parse_u64(item.name) ?? 0
+        if pid == 0 { continue }
+        match read_stat("/proc/${item.name}/stat") {
+            .Listed { entry } => table.push(entry),
+            .Gone | .Hidden => {},
+            // It could be one of ours: the table is not whole.
+            .Unknown => return .None,
+        }
+    }
+    .Some(table)
+}
+
+priv fn read_stat(path: str) -> Stat needs { std.sys.Fs } {
+    let bytes: Vec<u8> = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if is_gone(kind) { return .Gone }
+            return if kind is .Denied { .Hidden } else { .Unknown }
+        }
+    }
+    if parse_stat(bytes.view_of()) is .Some(entry) { .Listed { entry } } else { .Unknown }
+}
+
+/// Only "no such file" and "no such process" say that it is gone.
+priv fn is_gone(kind: std.sys.IoKind) -> bool {
+    match kind {
+        .NotFound => true,
+        .Other { code } => code == std.os.ESRCH,
+        _ => false,
+    }
+}
+
+priv fn ps_table() -> Option<Vec<ProcessEntry>> needs { std.sys.Process } {
+    let command = std.sys.command("/bin/ps")
+    command.args = ["-A", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "lstart="]
+    // The same words for the start time, whatever the user's language is.
+    command.env = .Some(["LC_ALL=C"])
+    command.stderr = .Null
+    command.timeout_ns = PS_LIMIT_NS
+    let output: std.sys.Output = try {
+        std.sys.Process.run_status(command)?
+    } catch {
+        std.sys.IoError { .. } => return .None
+    }
+    if output.status != (std.sys.Exit.Code { code: 0 }) { return .None }
+    .Some(parse_ps(output.stdout))
+}
+
+/// `/proc/PID/stat`. The name sits between the first `(` and the LAST `)` and may hold spaces
+/// and parentheses, so a process can't pass its name off as the fields after it.
+priv fn parse_stat(bytes: [u8]) -> Option<ProcessEntry> {
+    let open: u64 = for i in 0..bytes.len { if bytes[i] == '(' { break i } } else { bytes.len }
+    let after: u64 = loop (i: u64 = bytes.len) {
+        if i == 0 { break 0 }
+        if bytes[i - 1] == ')' { break i }
+        continue(i - 1)
+    }
+    if after <= open { return .None }
+    let head = std.text.split_whitespace(std.text.from_utf8_lossy(bytes[0..open]))
+    // state, ppid, ..., and the start time as the 20th.
+    let rest = std.text.split_whitespace(std.text.from_utf8_lossy(bytes[after..bytes.len]))
+    if head.len() == 0 || rest.len() < 20 { return .None }
+    let pid = std.num.parse_u64(head[0]) ?? return .None
+    let ppid = std.num.parse_u64(rest[1]) ?? return .None
+    let start = std.num.parse_u64(rest[19]) ?? return .None
+    .Some(ProcessEntry { pid: pid.to_u32(), ppid: ppid.to_u32(), state: rest[0].byte(0), start })
+}
+
+/// Lines of `pid ppid stat lstart`, the last one five words such as `Fri Dec 25 11:24:12 2026`.
+/// Anything else is left out.
+priv fn parse_ps(text: str) -> Vec<ProcessEntry> {
+    let table: Vec<ProcessEntry> = []
+    for line in text.lines() {
+        let words = std.text.split_whitespace(line)
+        if words.len() < 3 { continue }
+        let pid = std.num.parse_u64(words[0]) ?? 0
+        let ppid = std.num.parse_u64(words[1]) ?? 0
+        if pid == 0 { continue }
+        let start: u64 = 0
+        for i in 3..words.len() {
+            start = mixed(start, words[i])
+        }
+        table.push(ProcessEntry { pid: pid.to_u32(), ppid: ppid.to_u32(), state: words[2].byte(0), start })
+    }
+    table
+}
+
+/// Folds one more word, and the space before it, into a number.
+@overflow(wrap)
+priv fn mixed(before: u64, word: str) -> u64 {
+    let folded: u64 = before * 31 + 32
+    for i in 0..word.len() {
+        folded = folded * 31 + word.byte(i).to_u64()
+    }
+    folded
+}
+
+/// Whether `now` is the process listed as `old`. Linux's `ps` can be a second off when the
+/// clock is adjusted, so there the same parent will do as well as the same start.
+priv fn is_same(source: TableSource, old: ProcessEntry, now: ProcessEntry) -> bool {
+    if old.pid != now.pid { return false }
+    match source {
+        .Proc => old.start == now.start,
+        .Ps => old.start == now.start || old.ppid == now.ppid,
+    }
+}
+
+priv fn entry_in(table: Vec<ProcessEntry>, pid: u32) -> Option<ProcessEntry> {
+    for entry in table {
+        if entry.pid == pid { return .Some(entry) }
+    }
+    .None
+}
+
+/// The living children of `parents`. Never 0, 1, the runner or one of the parents.
+priv fn children_of(table: Vec<ProcessEntry>, parents: Vec<u32>, runner: u32) -> Vec<ProcessEntry> {
+    let found: Vec<ProcessEntry> = []
+    for entry in table {
+        if entry.pid <= 1 || entry.pid == runner || !is_alive(entry.state) { continue }
+        if parents.contains(entry.pid) || !parents.contains(entry.ppid) { continue }
+        found.push(entry)
+    }
+    found
+}
+
+/// Everything below `top` in one table, parents before children.
+priv fn tree_below(table: Vec<ProcessEntry>, top: Vec<u32>, runner: u32) -> Vec<ProcessEntry> {
+    let tree: Vec<ProcessEntry> = []
+    let level: Vec<u32> = top.clone()
+    while level.len() > 0 {
+        let found = children_of(table, level, runner)
+        for entry in found {
+            tree.push(entry)
+        }
+        level = pids_of(found)
+    }
+    tree
+}
+
+priv fn pids_of(entries: Vec<ProcessEntry>) -> Vec<u32> {
+    let pids: Vec<u32> = []
+    for entry in entries {
+        pids.push(entry.pid)
+    }
+    pids
+}
+
+priv fn is_alive(state: u8) -> bool {
+    state != 'Z' && state != 'X' && state != 'x'
+}
+
+/// Stopped or dead: it can start nothing.
+priv fn is_halted(state: u8) -> bool {
+    state == 'T' || state == 't' || !is_alive(state)
+}
+
+/// The state of `pid`. One that isn't listed is gone, the same as dead.
+priv fn state_in(table: Vec<ProcessEntry>, pid: u32) -> u8 {
+    let .Some(entry) = entry_in(table, pid) else { return 'Z' }
+    entry.state
+}

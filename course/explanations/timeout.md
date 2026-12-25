@@ -20,6 +20,9 @@ Usual causes: forgetting to change the value the condition looks at, a "continue
 that passes the same values again, or waiting for input or a message that never comes.
 A function that calls itself without end usually crashes instead (stack overflow).
 
+A message that says the system stopped the test (signal 9 or 24) means that it used up its
+processor time, which many busy tasks can do at once, or that the computer ran out of memory.
+
 How to find it:
 - Put "dbg(i)" inside the loop and watch whether the value moves.
 - Run one test with "blood test -k NAME".

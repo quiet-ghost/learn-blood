@@ -137,7 +137,9 @@ saved=
 if [ -t 0 ]; then saved=$(stty -g 2>/dev/null) || saved=; fi
 # Stay alive through a signal, so the terminal is put back after the runner exits.
 # A TERM or HUP sent to this shell alone is not passed on: sh can only act on it while it waits
-# for a background command, and it starts those with Ctrl-C ignored.
+# for a background command, and it starts those with Ctrl-C ignored. The runner notices by itself
+# when the terminal is gone. It has to be the one that stops a check: only it can end everything
+# that Blood started.
 trap ':' HUP INT QUIT TERM
 
 LEARN_BLOOD_ROOT=$root "$bin" "$@"

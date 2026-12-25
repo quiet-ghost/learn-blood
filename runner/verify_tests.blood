@@ -173,6 +173,18 @@ test "problems come out in course order, whatever order the runs end in" {
     assert runs.finished == 4
 }
 
+test "a signal ends verify with its status and no word on the course" {
+    for status in [129u8, 130u8, 143u8] {
+        let stopped = ending(0, .Some(status))
+        assert stopped.0 == status
+        assert stopped.1 == "verify: stopped before it finished."
+    }
+    let clean = ending(0, .None)
+    assert clean.0 == 0 && clean.1 == "verify: no problems found."
+    let failed = ending(2, .None)
+    assert failed.0 == 1 && failed.1 == "verify: 2 problems found."
+}
+
 test "there is a lane per processor, up to eight" {
     assert lanes_for("processor\t: 0\nmodel name\t: x\nprocessor\t: 1\n") == 2
     let many: str = ""

@@ -105,6 +105,7 @@ test "failures without a code are looked up by name" {
             ("property_failed", outcome_of("Failed", "blood failure: assert failed in one1:one1.a (assert.blood:55)\\nexpected proved or sampled, got violated x")),
             ("deadlock", outcome_of("Failed", "deadlock: fiber 0 parked")),
             ("timeout", outcome_of("Timeout", "case timed out after 10000 ms")),
+            ("timeout", outcome_of("Crash", "signal 9: killed")),
         ]
         for case in failed {
             assert case.1.key == case.0

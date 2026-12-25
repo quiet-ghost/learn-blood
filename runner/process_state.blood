@@ -1,0 +1,128 @@
+/// Stopping single processes, and watching them stop and die.
+namespace learn.process
+
+/// Whether a pid still means the process that was listed.
+@derive(Copy)
+priv enum Identity { Same, Another, Gone }
+
+/// Linux. One that can't be read is taken to be the same, so that nothing is skipped or
+/// forgotten.
+priv fn identity(entry: ProcessEntry) -> Identity needs { std.sys.Fs } {
+    match read_stat("/proc/${entry.pid}/stat") {
+        .Gone => .Gone,
+        .Hidden | .Unknown => .Same,
+        .Listed { entry: now } => if is_same(.Proc, entry, now) { .Same } else { .Another },
+    }
+}
+
+/// SIGSTOPs a process just listed, and says whether it is now one of ours. With `/proc` it is
+/// looked at before and after: a changed start time means a stranger got the number in between,
+/// and it is let go on at once. `ps` looks again before the kills.
+priv fn stop_one(entry: ProcessEntry, source: TableSource) -> bool
+    needs { std.sys.Fs, std.sys.Process } {
+    match source {
+        .Ps => signal(entry.pid, stop_signal()),
+        .Proc => {
+            if !(identity(entry) is .Same) { return false }
+            let _ = signal(entry.pid, stop_signal())
+            match identity(entry) {
+                .Same => true,
+                .Another => {
+                    let _ = signal(entry.pid, cont_signal())
+                    false
+                }
+                .Gone => false,
+            }
+        }
+    }
+}
+
+/// SIGSTOPs each, adds those that are ours to `ours` and answers their pids.
+priv fn stop_all(found: Vec<ProcessEntry>, source: TableSource, mut ours: Vec<ProcessEntry>) -> Vec<u32>
+    needs { std.sys.Fs, std.sys.Process } {
+    let pids: Vec<u32> = []
+    for entry in found {
+        if stop_one(entry, source) {
+            ours.push(entry)
+            pids.push(entry.pid)
+        }
+    }
+    pids
+}
+
+/// Waits for all of `pids` to stop. False when the time ran out first.
+priv fn wait_until_stopped(pids: Vec<u32>, listed: u32, mut tables: Tables, deadline: u64) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    loop {
+        if all_stopped(pids, listed, mut tables) { break true }
+        if std.sys.Clock.now() >= deadline { break false }
+        std.sys.Clock.sleep(std.time.Duration { ns: POLL_NS })
+    }
+}
+
+priv fn all_stopped(pids: Vec<u32>, listed: u32, mut tables: Tables) -> bool
+    needs { std.sys.Fs, std.sys.Process } {
+    match tables.source {
+        .Proc => {
+            for pid in pids {
+                if !every_thread(pid, true) { return false }
+            }
+        }
+        .Ps => {
+            let .Some(table) = read_table(mut tables, listed) else { return false }
+            for pid in pids {
+                if !is_halted(state_in(table, pid)) { return false }
+            }
+        }
+    }
+    true
+}
+
+/// A killed process counts as alive until it is a zombie or gone. Waiting here matters: once its
+/// parent dies too, the next look from the root no longer finds it.
+priv fn wait_until_dead(killed: Vec<ProcessEntry>, listed: u32, mut tables: Tables, deadline: u64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    while std.sys.Clock.now() < deadline && !all_dead(killed, listed, mut tables) {
+        std.sys.Clock.sleep(std.time.Duration { ns: POLL_NS })
+    }
+}
+
+priv fn all_dead(killed: Vec<ProcessEntry>, listed: u32, mut tables: Tables) -> bool
+    needs { std.sys.Fs, std.sys.Process } {
+    match tables.source {
+        .Proc => {
+            for entry in killed {
+                if identity(entry) is .Same && !every_thread(entry.pid, false) { return false }
+            }
+        }
+        .Ps => {
+            let .Some(table) = read_table(mut tables, listed) else { return false }
+            for entry in killed {
+                let .Some(now) = entry_in(table, entry.pid) else { continue }
+                if is_same(.Ps, entry, now) && is_alive(now.state) { return false }
+            }
+        }
+    }
+    true
+}
+
+/// Linux: whether every thread of `pid` is dead, or with `or_stopped` stopped. A process that is
+/// gone has none left. What can't be read is neither.
+priv fn every_thread(pid: u32, or_stopped: bool) -> bool needs { std.sys.Fs } {
+    let tasks: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list("/proc/$pid/task")?
+    } catch {
+        std.sys.IoError { kind, .. } => return is_gone(kind)
+    }
+    for task in tasks {
+        match read_stat("/proc/$pid/task/${task.name}/stat") {
+            .Gone => {},
+            .Hidden | .Unknown => return false,
+            .Listed { entry: now } => {
+                let done = if or_stopped { is_halted(now.state) } else { !is_alive(now.state) }
+                if !done { return false }
+            }
+        }
+    }
+    true
+}

@@ -1,0 +1,83 @@
+/// A program that dies by itself (the OOM killer, `pkill blood`) does not end its tests. They are
+/// handed to init and can't be found from it any more, so they are remembered while it runs.
+///
+/// A remembered pid and start time is still a verified descendant: it was seen below the program
+/// while that ran, and the two name one process for good. Whatever still has both is that very
+/// process, whoever its parent is now. (`ps` tells the start to the second only.)
+namespace learn.process
+
+/// How often a running program's descendants are noted. `ps` costs more.
+priv fn look_every_ns(source: TableSource) -> u64 {
+    match source {
+        .Proc => 250_000_000,
+        .Ps => 1_000_000_000,
+    }
+}
+
+/// What is below the running program now. `.None` when that could not be seen.
+priv fn look_below(root: u32, source: TableSource) -> Option<Vec<ProcessEntry>>
+    needs { std.sys.Fs, std.sys.Process } {
+    let tables = Tables { source }
+    let .Some(table) = read_table(mut tables, root) else { return .None }
+    // A dead program's children are no longer below it: that is no look at them.
+    if !is_alive(state_in(table, root)) { return .None }
+    .Some(tree_below(table, [root], std.sys.Process.pid()))
+}
+
+/// Without an exit code of its own, or with 101, Blood's trap, it did not end its tests. After
+/// an ordinary exit it has, and may leave a helper of its own on purpose.
+priv fn died_by_itself(exit: std.sys.Exit) -> bool {
+    match exit {
+        .Code { code } => code == 101,
+        .Signal { .. } | .Unknown => true,
+    }
+}
+
+/// The living processes of the table that are one of `seen`: the same pid and start time. For
+/// `ps` too, since an orphan's parent says nothing about who it is.
+priv fn still_running(table: Vec<ProcessEntry>, seen: Vec<ProcessEntry>, runner: u32) -> Vec<ProcessEntry> {
+    let found: Vec<ProcessEntry> = []
+    for now in table {
+        if now.pid <= 1 || now.pid == runner || !is_alive(now.state) { continue }
+        for old in seen {
+            if old.pid == now.pid && old.start == now.start {
+                found.push(now)
+                break
+            }
+        }
+    }
+    found
+}
+
+/// Those whose parent isn't among them: a child is stopped only after its parent. They get parent
+/// 0, so that only the start time can say later that one is still the same.
+priv fn tops_of(left: Vec<ProcessEntry>) -> Vec<ProcessEntry> {
+    let pids = pids_of(left)
+    let tops: Vec<ProcessEntry> = []
+    for entry in left {
+        if !pids.contains(entry.ppid) { tops.push(ProcessEntry { ppid: 0, ..entry }) }
+    }
+    tops
+}
+
+/// Ends the remembered processes still alive, and everything below them, deepest first, again
+/// until none is left or the time is up.
+priv fn end_orphans(seen: Vec<ProcessEntry>, mut tables: Tables, deadline: u64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if seen.len() == 0 { return }
+    // The runner is the one process sure to be listed.
+    let runner = std.sys.Process.pid()
+    loop {
+        let .Some(table) = read_by(mut tables, runner, deadline) else { break }
+        let left = still_running(table, seen, runner)
+        if left.len() == 0 { break }
+        let ours: Vec<ProcessEntry> = []
+        let top = stop_all(tops_of(left), tables.source, mut ours)
+        if !freeze(top, runner, mut tables, deadline, mut ours) {
+            add_below(top, runner, mut tables, deadline, mut ours)
+        }
+        kill_deepest_first(ours, runner, mut tables, deadline)
+        if std.sys.Clock.now() >= deadline { break }
+        wait_until_dead(ours, runner, mut tables, deadline)
+    }
+}

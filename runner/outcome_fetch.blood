@@ -23,6 +23,25 @@ pub fn wants_fetch(ran: Ran) -> Option<str> {
     .None
 }
 
+/// Whether Blood itself failed, and not the code it was given. Now and then it misreads its own
+/// store or cache, after an earlier run was killed or while other programs compile with it, and
+/// then refuses its own library or traps. The next run is fine.
+pub fn is_bloods_fault(ran: Ran) -> bool {
+    if decode_report(ran.stdout) is .Some(report) {
+        for refusal in report.refusals {
+            let why = refusal.why.clone()
+            if why.contains("] rejected store_error: ") { return true }
+            if why.starts_with("standard library backing refused") { return true }
+        }
+        return false
+    }
+    // A trap of a test is inside a report, so this one is Blood's own.
+    for line in "${ran.stdout}\n${ran.stderr}".lines() {
+        if line.starts_with("blood trap: ") || line.starts_with("blood crash: ") { return true }
+    }
+    false
+}
+
 /// The download didn't help. `asked` is the refusal that called for it; `answer` is the
 /// run that shows why: the fetch that failed, or the run after it that was refused again.
 pub fn fetch_failed(asked: str, answer: Ran, context: Context) -> Outcome {

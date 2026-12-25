@@ -24,12 +24,22 @@ priv struct Selection {
     topics: Vec<u64>
 }
 
-/// Checks everything, or just the named exercises and topic folders. Returns 0 or 1.
-pub fn verify(c: learn.course.Course, names: Vec<str>, clean: bool) -> u8
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+/// Checks everything, or just the named exercises and topic folders. Returns 0 or 1, or the
+/// status of the signal that stopped it.
+pub fn verify(c: learn.course.Course, names: Vec<str>, clean: bool) -> u8 needs { std.sys.Host } {
+    let stops: learn.term.Stops = try {
+        learn.term.watch_stops()?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("Cannot watch for Ctrl-C: ${kind.message()}.")
+            return 1
+        }
+    }
+    defer learn.term.drop_stops(move stops)
     let problems: u64 = 0
+    let stopped: Option<u8> = .None
     try {
-        verify_selected(c, names, clean, mut problems)?
+        stopped = verify_selected(c, names, clean, stops, mut problems)?
     } catch {
         learn.course.Error { text } => {
             say(text)
@@ -38,18 +48,26 @@ pub fn verify(c: learn.course.Course, names: Vec<str>, clean: bool) -> u8
     }
     // Scratch left behind is only wasted space; the next run reuses it.
     std.sys.Fs.remove_tree(c.abs(".learn-blood/verify")) ?? ()
-    if problems == 0 {
-        say("verify: no problems found.")
-        return 0
-    }
-    let noun = if problems == 1 { "problem" } else { "problems" }
-    say("verify: $problems $noun found.")
-    1
+    let end = ending(problems, stopped)
+    if stopped is .Some(_) { std.sys.Stdio.eprintln(end.1) } else { say(end.1) }
+    end.0
 }
 
-priv fn verify_selected(c: learn.course.Course, names: Vec<str>, clean: bool, mut problems: u64)
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio }
-    fails { learn.course.Error } {
+/// The exit status and the last line. A stopped run claims nothing about the course.
+priv fn ending(problems: u64, stopped: Option<u8>) -> (u8, str) {
+    if stopped is .Some(status) { return (status, "verify: stopped before it finished.") }
+    if problems == 0 { return (0, "verify: no problems found.") }
+    let noun = if problems == 1 { "problem" } else { "problems" }
+    (1, "verify: $problems $noun found.")
+}
+
+priv fn verify_selected(
+    c: learn.course.Course,
+    names: Vec<str>,
+    clean: bool,
+    stops: learn.term.Stops,
+    mut problems: u64,
+) -> Option<u8> needs { std.sys.Host } fails { learn.course.Error } {
     let found: Vec<str> = []
     let chosen = select(c, names, mut found)
     let work: Vec<Work> = []
@@ -65,7 +83,7 @@ priv fn verify_selected(c: learn.course.Course, names: Vec<str>, clean: bool, mu
         say(line)
         problems += 1
     }
-    run_work(c, work, mut problems)?
+    run_work(c, work, stops, mut problems)?
 }
 
 priv fn select(c: learn.course.Course, names: Vec<str>, mut found: Vec<str>) -> Selection {

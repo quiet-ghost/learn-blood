@@ -12,9 +12,9 @@ pub linear struct Job {
 priv linear enum State {
     /// Another process is using the check slot.
     Waiting
-    Running { child: std.sys.IoChild, lock: std.os.Fd }
+    Running { running: learn.process.Running, lock: std.os.Fd }
     /// Downloading a package before the same files are run again.
-    Fetching { child: std.sys.IoChild, lock: std.os.Fd }
+    Fetching { running: learn.process.Running, lock: std.os.Fd }
     Done { result: learn.outcome.Outcome }
 }
 
@@ -32,16 +32,20 @@ priv struct Plan {
     mutant: u64
     /// The refusal that had a package fetched. It happens once per check.
     asked: Option<str>
+    /// Blood itself failed and was given another try. That happens once per check too.
+    retried: bool
 }
 
 /// What a finished `blood test` calls for.
 priv enum Answer {
     Download
+    /// The same files again, on a fresh store.
+    Retry
     Judge { seen: learn.outcome.Outcome }
 }
 
 pub fn start(c: learn.course.Course, i: u64, snap: learn.workdir.Snapshot) -> Job
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { learn.course.Error } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { learn.course.Error } {
     let files = learn.workdir.pristine(c, i)?
     let learner_tests = c.exercises[i].learner_tests
     let changed = tests_differ(files, snap, learner_tests)
@@ -58,6 +62,7 @@ pub fn start(c: learn.course.Course, i: u64, snap: learn.workdir.Snapshot) -> Jo
         passed: .None,
         mutant: 0,
         asked: .None,
+        retried: false,
     }
     let state = try_run(plan)
     Job { state, plan }
@@ -70,7 +75,8 @@ pub fn Job.poll(mut j: Job, wait_ns: u64) -> bool
     let taken = std.mem.replace(mut j.state, State.Waiting)
     let next = advance(move taken, mut j.plan, wait_ns)
     let done = next is .Done { .. }
-    release(std.mem.replace(mut j.state, move next))
+    let placeholder = std.mem.replace(mut j.state, move next)
+    release(move placeholder, j.plan.slot)
     done
 }
 
@@ -79,26 +85,27 @@ pub fn Job.is_fetching(j: Job) -> bool {
     j.state is .Fetching { .. }
 }
 
-pub fn Job.finish(move j: Job) -> learn.outcome.Outcome needs { std.sys.Fs, std.sys.Process } {
-    let learn.check.Job { state, plan: _ } = move j
+pub fn Job.finish(move j: Job) -> learn.outcome.Outcome
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let learn.check.Job { state, plan } = move j
     match move state {
         .Done { result } => result.clone(),
-        .Running { child, lock } => {
-            stop(move child, move lock)
+        .Running { running, lock } => {
+            stop(plan.slot, move running, move lock)
             unfinished()
         }
-        .Fetching { child, lock } => {
-            stop(move child, move lock)
+        .Fetching { running, lock } => {
+            stop(plan.slot, move running, move lock)
             unfinished()
         }
         .Waiting => unfinished(),
     }
 }
 
-/// Kills Blood and what it started.
-pub fn Job.cancel(move j: Job) needs { std.sys.Fs, std.sys.Process } {
-    let learn.check.Job { state, plan: _ } = move j
-    release(move state)
+/// Stops Blood and everything it started.
+pub fn Job.cancel(move j: Job) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let learn.check.Job { state, plan } = move j
+    release(move state, plan.slot)
 }
 
 pub fn run(c: learn.course.Course, i: u64, snap: learn.workdir.Snapshot) -> learn.outcome.Outcome
@@ -114,17 +121,18 @@ priv fn unfinished() -> learn.outcome.Outcome {
     learn.outcome.Outcome.new(.ToolFailed, "The check was stopped before it finished.")
 }
 
-priv fn release(move state: State) needs { std.sys.Fs, std.sys.Process } {
+priv fn release(move state: State, slot: Slot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     match move state {
-        .Running { child, lock } => stop(move child, move lock),
-        .Fetching { child, lock } => stop(move child, move lock),
+        .Running { running, lock } => stop(slot, move running, move lock),
+        .Fetching { running, lock } => stop(slot, move running, move lock),
         .Done { .. } => (),
         .Waiting => (),
     }
 }
 
-priv fn stop(move child: std.sys.IoChild, move lock: std.os.Fd) needs { std.sys.Fs, std.sys.Process } {
-    std.sys.IoChild.abort(move child)
+priv fn stop(slot: Slot, move running: learn.process.Running, move lock: std.os.Fd)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    stop_run(slot, move running)
     std.sys.Fs.close_quiet(move lock)
 }
 
@@ -149,14 +157,14 @@ priv fn advance(move state: State, mut plan: Plan, wait_ns: u64) -> State
             }
             next
         }
-        .Running { child, lock } => watch(move child, move lock, mut plan, wait_ns),
-        .Fetching { child, lock } => watch_fetch(move child, move lock, plan, wait_ns),
+        .Running { running, lock } => watch(move running, move lock, mut plan, wait_ns),
+        .Fetching { running, lock } => watch_fetch(move running, move lock, plan, wait_ns),
         .Done { result } => .Done { result: result.clone() },
     }
 }
 
 /// Takes the slot and starts Blood on the learner's files, or stays waiting.
-priv fn try_run(plan: Plan) -> State needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+priv fn try_run(plan: Plan) -> State needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let folder = std.path.parent(plan.slot.lock) ?? "."
     let lock: std.os.Fd = try {
         std.sys.Fs.make_dir_all(folder)?
@@ -179,7 +187,7 @@ priv fn try_run(plan: Plan) -> State needs { std.sys.Fs, std.sys.Process, std.sy
 }
 
 priv fn launch(plan: Plan, files: Vec<learn.workdir.File>, move lock: std.os.Fd) -> State
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     try {
         stage(plan.slot, files)?
     } catch {
@@ -190,41 +198,58 @@ priv fn launch(plan: Plan, files: Vec<learn.workdir.File>, move lock: std.os.Fd)
 
 /// Starts the tests on what is staged, or the download they asked for.
 priv fn begin(plan: Plan, fetching: bool, move lock: std.os.Fd) -> State
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let command = if fetching { fetch_command(plan.slot) } else { blood_command(plan.slot, test_args()) }
-    let child: std.sys.IoChild = try {
-        std.sys.spawn_io(command, spawn_options())?
+    let running: learn.process.Running = try {
+        learn.process.start(command)?
     } catch {
         std.sys.IoError { kind, .. } => return give_up(move lock, spawn_problem(kind, plan.context.toolchain))
     }
-    if fetching { .Fetching { child, lock } } else { .Running { child, lock } }
+    if fetching { .Fetching { running, lock } } else { .Running { running, lock } }
 }
 
-priv fn spawn_problem(kind: std.sys.IoKind, toolchain: str) -> str {
-    if kind is .NotFound {
-        "`blood` was not found on your PATH. Install Blood, then run:\n  blood toolchain install $toolchain"
-    } else {
-        "Could not start `blood`: ${kind.message()}."
+priv fn watch(move running: learn.process.Running, move lock: std.os.Fd, mut plan: Plan, wait_ns: u64) -> State
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let heard: Option<learn.process.Answer> = .None
+    let waited = learn.process.wait(move running, wait_ns, mut heard)
+    match move waited {
+        .Some(still) => .Running { running: still, lock },
+        .None => after_tests(move lock, mut plan, heard),
     }
 }
 
-priv fn watch(move child: std.sys.IoChild, move lock: std.os.Fd, mut plan: Plan, wait_ns: u64) -> State
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let waited = wait_for(move child, wait_ns)
-    match move waited {
-        .Still { child: still } => .Running { child: still, lock },
-        .Lost { why } => give_up(move lock, why),
-        .Ended { output } => match answer(mut plan, ran_of(output)) {
-            .Download => begin(plan, true, move lock),
-            .Judge { seen } => match next_step(mut plan, seen.clone()) {
-                .Finished { result } => finished(move lock, result),
-                .Again { files } => launch(plan, files, move lock),
-            },
-        },
+priv fn after_tests(move lock: std.os.Fd, mut plan: Plan, heard: Option<learn.process.Answer>) -> State
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    match heard {
+        .Some(.Ended { output }) => {
+            let ran = ran_of(output)
+            if ran.status is .None { clear_scratch(plan.slot) }
+            match answer(mut plan, ran) {
+                .Download => begin(plan, true, move lock),
+                .Retry => {
+                    start_over(plan.slot)
+                    begin(plan, false, move lock)
+                }
+                .Judge { seen } => match next_step(mut plan, seen.clone()) {
+                    .Finished { result } => finished(move lock, result),
+                    .Again { files } => launch(plan, files, move lock),
+                },
+            }
+        }
+        .Some(.Lost { why }) => {
+            clear_scratch(plan.slot)
+            give_up(move lock, why)
+        }
+        // `wait` always says how a program ended.
+        .None => finished(move lock, unfinished()),
     }
 }
 
 priv fn answer(mut plan: Plan, ran: learn.outcome.Ran) -> Answer {
+    if !plan.retried && learn.outcome.is_bloods_fault(ran) {
+        plan.retried = true
+        return .Retry
+    }
     let .Some(asked) = learn.outcome.wants_fetch(ran) else {
         return .Judge { seen: learn.outcome.from_blood(ran, plan.context) }
     }
@@ -235,24 +260,35 @@ priv fn answer(mut plan: Plan, ran: learn.outcome.Ran) -> Answer {
     .Judge { seen: learn.outcome.fetch_failed(asked, ran, plan.context) }
 }
 
-priv fn watch_fetch(move child: std.sys.IoChild, move lock: std.os.Fd, plan: Plan, wait_ns: u64) -> State
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let asked: str = plan.asked.clone() ?? ""
-    let waited = wait_for(move child, wait_ns)
+priv fn watch_fetch(move running: learn.process.Running, move lock: std.os.Fd, plan: Plan, wait_ns: u64) -> State
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let heard: Option<learn.process.Answer> = .None
+    let waited = learn.process.wait(move running, wait_ns, mut heard)
     match move waited {
-        .Still { child: still } => .Fetching { child: still, lock },
-        .Lost { why } => {
-            let lost = learn.outcome.Ran { stdout: "", stderr: why.clone(), status: .None }
-            finished(move lock, learn.outcome.fetch_failed(asked, lost, plan.context))
-        }
-        .Ended { output } => {
+        .Some(still) => .Fetching { running: still, lock },
+        .None => after_fetch(move lock, plan, heard),
+    }
+}
+
+priv fn after_fetch(move lock: std.os.Fd, plan: Plan, heard: Option<learn.process.Answer>) -> State
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let asked: str = plan.asked.clone() ?? ""
+    match heard {
+        .Some(.Ended { output }) => {
             let ran = ran_of(output)
+            if ran.status is .None { clear_scratch(plan.slot) }
             if ran.status == .Some(0) {
                 begin(plan, false, move lock)
             } else {
                 finished(move lock, learn.outcome.fetch_failed(asked, ran, plan.context))
             }
         }
+        .Some(.Lost { why }) => {
+            clear_scratch(plan.slot)
+            let lost = learn.outcome.Ran { stdout: "", stderr: why.clone(), status: .None }
+            finished(move lock, learn.outcome.fetch_failed(asked, lost, plan.context))
+        }
+        .None => finished(move lock, unfinished()),
     }
 }
 

@@ -68,16 +68,16 @@ priv fn cmd_run(c: learn.course.Course, name: Option<str>) -> u8 needs { std.sys
         warn("A file of $missing is missing. Put it back with: ./learn-blood reset $missing")
         return 1
     }
-    let watcher: std.sys.SignalWatcher = try {
-        learn.term.watch_stop_signals()?
+    let stops: learn.term.Stops = try {
+        learn.term.watch_stops()?
     } catch {
         std.sys.IoError { kind, .. } => {
             warn("Cannot watch for Ctrl-C: ${kind.message()}.")
             return 1
         },
     }
-    defer learn.term.drop_watcher(move watcher)
-    let checked = check_or_stop(c, i, snap, watcher)?
+    defer learn.term.drop_stops(move stops)
+    let checked = check_or_stop(c, i, snap, stops)?
     let o: learn.outcome.Outcome = match move checked {
         .Done(result) => result,
         .Stopped(code) => return code,
@@ -151,21 +151,21 @@ priv fn cmd_check_all(c: learn.course.Course) -> u8 needs { std.sys.Host } fails
     let total = c.exercises.len()
     let failing: Vec<str> = []
     let unchecked: Vec<str> = []
-    let watcher: std.sys.SignalWatcher = try {
-        learn.term.watch_stop_signals()?
+    let stops: learn.term.Stops = try {
+        learn.term.watch_stops()?
     } catch {
         std.sys.IoError { kind, .. } => {
             warn("Cannot watch for Ctrl-C: ${kind.message()}.")
             return 1
         },
     }
-    defer learn.term.drop_watcher(move watcher)
+    defer learn.term.drop_stops(move stops)
     for i in 0..total {
         let name: str = c.exercises[i].name.clone()
         let snap = learn.workdir.snapshot(c, i)
         let mark: learn.watch.Mark = .Fail
         if snap.is_complete() {
-            let checked = check_or_stop(c, i, snap, watcher)?
+            let checked = check_or_stop(c, i, snap, stops)?
             let o: learn.outcome.Outcome = match move checked {
                 .Done(result) => result,
                 .Stopped(code) => {

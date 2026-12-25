@@ -21,6 +21,7 @@ priv fn plan_with(mutants: Vec<learn.course.Mutant>) -> Plan {
         passed: .None,
         mutant: 0,
         asked: .None,
+        retried: false,
     }
 }
 
@@ -225,7 +226,48 @@ test "a refused package is downloaded once, and a second refusal ends the check"
             assert seen.kind == .NotFetched
             assert seen.text.contains("Blood's `verify` package")
         }
-        .Download => assert false,
+        .Download | .Retry => assert false,
+    }
+}
+
+test "when Blood itself fails it gets one more try" {
+    let ran = learn.outcome.Ran { stdout: "", stderr: "blood trap: bounds_check in x\n", status: .Some(101) }
+    let plan = plan_with([])
+    assert answer(mut plan, ran) is .Retry
+    match answer(mut plan, ran) {
+        .Judge { seen } => assert seen.kind == .ToolFailed,
+        .Download | .Retry => assert false,
+    }
+}
+
+priv fn tmpdirs(command: std.sys.Command) -> Vec<str> {
+    let env: Vec<str> = command.env.clone() ?? []
+    env.retain({ pair => pair.starts_with("TMPDIR=") })
+    env
+}
+
+test "Blood's TMPDIR is the slot's, in place of an inherited one" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("TMPDIR", "/elsewhere")
+        let slot = Slot.under("/s")
+        assert slot.tmp == "/s/tmp"
+        assert tmpdirs(blood_command(slot, test_args())) == ["TMPDIR=/s/tmp"]
+        assert tmpdirs(fetch_command(slot)) == ["TMPDIR=/s/tmp"]
+    }
+}
+
+test "staging and stopping leave no old scratch behind" {
+    provide { std.sys.MemFs } {
+        let slot = Slot.under("/s")
+        let left = "${slot.tmp}/.k2-test.blood-tmp-1-0/selected.bin"
+        learn.course.write_file(left, "old")?
+        stage(slot, [code_file(CODE)])?
+        assert !learn.course.path_exists(left)?
+        assert learn.course.path_exists(slot.tmp)?
+        learn.course.write_file(left, "old")?
+        clear_scratch(slot)
+        assert !learn.course.path_exists(slot.tmp)?
+        assert learn.course.read_file("${slot.dir}/add1.blood")? == CODE
     }
 }
 

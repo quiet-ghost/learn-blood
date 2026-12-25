@@ -1,0 +1,124 @@
+namespace learn.process
+
+priv fn odd_stat() -> str {
+    "42 (a) R 1 () S 7 42 42 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 98765 1000 100\n"
+}
+
+priv fn row(pid: u32, ppid: u32, state: u8) -> ProcessEntry {
+    ProcessEntry { pid, ppid, state, start: 0 }
+}
+
+priv fn sample() -> Vec<ProcessEntry> {
+    [
+        row(1, 0, 'S'),
+        row(203, 201, 'S'),
+        row(201, 200, 'S'),
+        row(202, 200, 'Z'),
+        row(204, 200, 'T'),
+        row(205, 200, 'R'),
+        row(300, 299, 'R'),
+    ]
+}
+
+test "a stat line's name may hold spaces and parentheses" {
+    let .Some(entry) = parse_stat(odd_stat()) else {
+        assert false
+        return
+    }
+    assert entry.pid == 42
+    assert entry.ppid == 7
+    assert entry.state == 'S'
+    assert entry.start == 98765
+}
+
+test "a cut or foreign stat line is no process" {
+    assert parse_stat("") is .None
+    assert parse_stat("42 (sh) S 7 42") is .None
+    assert parse_stat("42 sh S 7") is .None
+}
+
+test "ps lines are read with their states" {
+    let table = parse_ps("    1     0 Ss\n  200     1 Ss+\n  201   200 T\n  202   200 Z+\n  PID  PPID STAT\n\n")
+    assert pids_of(table) == [1, 200, 201, 202]
+    assert table[1].ppid == 1
+    assert table[1].state == 'S'
+    assert table[2].state == 'T'
+    assert table[3].state == 'Z'
+}
+
+test "ps start times are told apart, and nothing else is read into them" {
+    let table = parse_ps(
+        r#"  200  1 Ss Fri Dec 25 11:24:12 2026
+  201  1 S  Fri Dec 25 11:24:12 2026
+  202  1 S  Fri Dec 25 11:24:13 2026
+  203  1 R  Sat Dec  5 01:02:03 2026
+"#,
+    )
+    assert pids_of(table) == [200, 201, 202, 203]
+    assert table[0].start == table[1].start
+    assert table[0].start != table[2].start
+    assert table[2].start != table[3].start
+    assert table[3].state == 'R'
+}
+
+test "the same process: by start, and for ps by parent too" {
+    let old = ProcessEntry { pid: 200, ppid: 100, state: 'S', start: 7 }
+    let adopted = ProcessEntry { ppid: 1, ..old }
+    let later = ProcessEntry { start: 8, ..old }
+    let stranger = ProcessEntry { ppid: 1, start: 8, ..old }
+    assert is_same(.Proc, old, adopted) && is_same(.Ps, old, adopted)
+    assert !is_same(.Proc, old, later)
+    assert is_same(.Ps, old, later)
+    assert !is_same(.Ps, old, stranger)
+}
+
+test "only a missing process counts as gone" {
+    assert is_gone(.NotFound)
+    assert is_gone(.Other { code: std.os.ESRCH })
+    assert !is_gone(.Denied)
+    assert !is_gone(.Other { code: std.os.EAGAIN })
+}
+
+test "a program that dies by itself, or traps, leaves its tests behind" {
+    assert died_by_itself(.Signal { number: 9 })
+    assert died_by_itself(.Unknown)
+    assert died_by_itself(.Code { code: 101 })
+    assert !died_by_itself(.Code { code: 0 })
+    assert !died_by_itself(.Code { code: 1 })
+}
+
+test "a remembered process is one with the same pid and start" {
+    let later = ProcessEntry { pid: 204, ppid: 200, state: 'S', start: 7 }
+    let seen: Vec<ProcessEntry> = [row(201, 200, 'S'), later, row(202, 200, 'S')]
+    assert pids_of(still_running(sample(), seen, 205)) == [201]
+}
+
+test "of the orphans, a child waits for its parent to be stopped" {
+    let left: Vec<ProcessEntry> = [row(203, 201, 'S'), row(201, 1, 'S'), row(204, 1, 'S')]
+    let tops = tops_of(left)
+    assert pids_of(tops) == [201, 204]
+    assert tops[0].ppid == 0
+}
+
+test "stopped and dead states" {
+    assert is_halted('T') && is_halted('t') && is_halted('Z') && is_halted('X')
+    assert !is_halted('R') && !is_halted('S') && !is_halted('D')
+    assert is_alive('T')
+    assert !is_alive('Z')
+}
+
+test "children are picked a level at a time, without zombies or the runner" {
+    let first = children_of(sample(), [200], 205)
+    assert pids_of(first) == [201, 204]
+    assert pids_of(children_of(sample(), pids_of(first), 205)) == [203]
+}
+
+test "init and processes of others are never picked" {
+    assert pids_of(children_of(sample(), [0], 205)) == []
+    assert pids_of(children_of(sample(), [], 205)) == []
+}
+
+test "the whole tree below a process, parents before children" {
+    assert pids_of(tree_below(sample(), [200], 205)) == [201, 204, 203]
+    assert pids_of(tree_below(sample(), [203], 205)) == []
+}

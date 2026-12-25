@@ -37,6 +37,10 @@ jobs:
       - name: Check the course
         run: ./learn-blood verify --clean
 
+      # Starts checks that never end and stops them in every way.
+      - name: Check that a stopped check leaves nothing running
+        run: python3 tests/no_leftovers.py
+
       # The runner syncs before every command, which would hide a file that was never committed.
       - name: Check that exercises/ is complete
         run: test -z "$(git status --porcelain -- exercises | tee /dev/stderr)"

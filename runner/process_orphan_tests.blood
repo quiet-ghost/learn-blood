@@ -1,0 +1,157 @@
+// How a run ends by itself, and the limits on it. Real processes, cleared away before the first
+// assert.
+namespace learn.process
+
+/// Waits to the end and answers what was printed, or why there is no answer.
+priv fn answer_of(move running: Running, source: TableSource) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let heard: Option<Answer> = .None
+    let waited = wait_from(move running, 20_000_000, mut heard, source)
+    match move waited {
+        .Some(still) => answer_of(move still, source),
+        .None => told(heard),
+    }
+}
+
+priv fn told(heard: Option<Answer>) -> str {
+    match heard {
+        .Some(.Ended { output }) => output.stdout.clone(),
+        .Some(.Lost { why }) => "lost: $why",
+        .None => "no answer",
+    }
+}
+
+/// Waits until `want` descendants are remembered. `.None` when the program ended first.
+priv fn wait_for_look(move running: Running, want: u64, until: u64, source: TableSource) -> Option<Running>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if running.seen.len() >= want || std.sys.Clock.now() >= until { return .Some(running) }
+    let heard: Option<Answer> = .None
+    let waited = wait_from(move running, 100_000_000, mut heard, source)
+    match move waited {
+        .Some(still) => wait_for_look(move still, want, until, source),
+        .None => .None,
+    }
+}
+
+/// A shell with two sleeping children gets SIGKILL from outside.
+priv fn killed_from_outside(source: TableSource) -> Trial
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    let running = start(shell("sleep 300 & sleep 300 & wait", 60_000_000_000))?
+    let root = std.sys.IoChild.pid(running.child)
+    let seen: Vec<ProcessEntry> = []
+    let found = wait_below(root, 2, false, mut seen)
+    let waited = wait_for_look(move running, 2, std.sys.Clock.now() + FIND_NS, source)
+    let began = std.sys.Clock.now()
+    let answer: str = match move waited {
+        .Some(still) => {
+            let _ = signal(root, std.sys.SIGKILL)
+            answer_of(move still, source)
+        }
+        .None => "ended early",
+    }
+    let took_ns = std.sys.Clock.now() - began
+    let left = sweep(seen)
+    // Only "Ended", with nothing printed, counts.
+    Trial { found: if answer == "" { found } else { 0 }, left, took_ns }
+}
+
+@target(os: "linux")
+@timeout(ms: 60000)
+test "children of a program that was killed are ended, by /proc" {
+    provide { std.sys.Host } {
+        let trial = killed_from_outside(.Proc)?
+        assert trial.found == 2
+        assert trial.left == 0
+        assert trial.took_ns < STOP_WITHIN_NS
+    }
+}
+
+@timeout(ms: 60000)
+test "children of a program that was killed are ended, by ps" {
+    provide { std.sys.Host } {
+        let trial = killed_from_outside(.Ps)?
+        assert trial.found == 2
+        assert trial.left == 0
+        assert trial.took_ns < STOP_WITHIN_NS
+    }
+}
+
+@timeout(ms: 60000)
+test "an ordinary exit leaves a background child alone" {
+    provide { std.sys.Host } {
+        let script: str = r#"sleep 300 >/dev/null 2>&1 & echo $!; sleep 2; exit 3"#
+        let running = start(shell(script, 30_000_000_000))?
+        let answer = answer_of(move running, native_source())
+        let pid = std.num.parse_u64(answer.trim()) ?? 0
+        let child = entry_of(pid.to_u32())
+        let alive = sweep(child)
+        assert alive == 1
+    }
+}
+
+@timeout(ms: 60000)
+test "a run past its limit is lost and gone" {
+    provide { std.sys.Host } {
+        let running = start(shell("sleep 300 & wait", 500_000_000))?
+        let root = std.sys.IoChild.pid(running.child)
+        let seen: Vec<ProcessEntry> = []
+        let found = wait_below(root, 1, false, mut seen)
+        for entry in entry_of(root) {
+            seen.push(entry)
+        }
+        let answer = answer_of(move running, native_source())
+        let left = sweep(seen)
+        assert found == 1
+        assert answer.starts_with("lost: Blood did not answer")
+        assert left == 0
+    }
+}
+
+test "limits are in force for what is started" {
+    provide { std.sys.Host } {
+        let script: str = "ulimit -t; ulimit -d; getconf _NPROCESSORS_ONLN"
+        let running = start(shell(script, 5_000_000_000))?
+        let lines = answer_of(move running, native_source()).lines()
+        assert lines.len() == 3
+        assert lines[0] == "180"
+        // macOS may refuse the memory limit, and a very large machine gets none.
+        let few = (std.num.parse_u64(lines[2]) ?? 1) <= 100
+        assert !std.os.linux() || !few || lines[1] == "2097152"
+    }
+}
+
+test "a stricter limit already in force stays" {
+    provide { std.sys.Host } {
+        // The script as `start` runs it, under a shell with lower soft limits.
+        let command = std.sys.command("/bin/sh")
+        let outer: str = r#"ulimit -S -t 50; ulimit -S -d 1048576 2>/dev/null; exec /bin/sh -c "$0" sh /bin/sh -c 'ulimit -t; ulimit -d'"#
+        command.args = ["-c", outer, LIMIT_SCRIPT.clone()]
+        command.timeout_ns = 5_000_000_000
+        let running = start(command)?
+        let lines = answer_of(move running, native_source()).lines()
+        assert lines.len() == 2
+        assert lines[0] == "50"
+        assert !std.os.linux() || lines[1] == "1048576"
+    }
+}
+
+test "a table without the process asked for is no table" {
+    provide { std.sys.Host } {
+        let tables = Tables { source: native_source() }
+        assert read_table(mut tables, std.sys.Process.pid()) is .Some(_)
+        assert read_table(mut tables, std.u32.MAX) is .None
+    }
+}
+
+test "an unknown program is not found" {
+    provide { std.sys.Host } {
+        let not_found: bool = try {
+            let running = start(std.sys.command("no-such-program-for-learn-blood"))?
+            stop(move running)
+            false
+        } catch {
+            std.sys.IoError { kind, .. } => kind is .NotFound
+        }
+        assert not_found
+    }
+}

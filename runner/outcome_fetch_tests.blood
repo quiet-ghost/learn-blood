@@ -51,3 +51,17 @@ test "a run refused again after the download says what it was told" {
     assert seen.text.contains("Blood could not fetch it:\n\n$LOCKED\n\n")
     assert !seen.text.contains("query-v2")
 }
+
+test "Blood's own failures are told from the learner's" {
+    let store = r#"{"choices":[],"refusals":[{"name":"request","why":"[load] rejected store_error: this declaration's slot form does not decode (std/url/parse.blood)\n"}],"exit_code":2}"#
+    let trap = "blood trap: arena_out_of_memory in std.buf.reserve at std/vec.blood:42\nbacktrace:\n"
+    let test_trap = r#"{"choices":[{"name":"s.a","observation":{"stop":"Failed","detail":"blood trap: arena_out_of_memory in s:s.a at s.blood:5"}}],"refusals":[],"exit_code":1}"#
+    let refused = r#"{"choices":[],"refusals":[{"why":"[check] rejected type_mismatch: x"}],"exit_code":2}"#
+    assert is_bloods_fault(Ran { stdout: store, stderr: "", status: .Some(2) })
+    assert is_bloods_fault(Ran { stdout: "", stderr: trap, status: .Some(101) })
+    let library = r#"{"choices":[],"refusals":[{"name":"request","why":"standard library backing refused at /t/std-store"}],"exit_code":2}"#
+    assert is_bloods_fault(Ran { stdout: library, stderr: "", status: .Some(2) })
+    assert !is_bloods_fault(Ran { stdout: test_trap, stderr: "", status: .Some(1) })
+    assert !is_bloods_fault(Ran { stdout: refused, stderr: "", status: .Some(2) })
+    assert !is_bloods_fault(locked_run())
+}

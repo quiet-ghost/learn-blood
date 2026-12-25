@@ -187,6 +187,12 @@ An exercise with several files has `starter/` and `solution/` folders instead of
 `solution.blood`. They hold every file the learner sees, `package.blood` included. In a workspace the `toolchain` line belongs
 in `workspace.blood`, also as `{{toolchain}}`.
 
+## Limits of a check
+
+A check has ten seconds per test and two minutes in all, and each of its processes has 180 seconds of
+processor time and 2 GB of memory (see [troubleshooting](REFERENCE.md#troubleshooting)). Exercises,
+starters and solutions alike, must stay far below these limits.
+
 ## What verify checks
 
 For every exercise:
@@ -202,3 +208,6 @@ an exercise.
 
 It reads only `course/` and the topic READMEs, never the learner's edited files, and it works in a
 scratch folder. `--clean` also requires every file under `exercises/` to equal its pristine starter.
+
+CI also runs `python3 tests/no_leftovers.py` (it needs Python 3, no packages). It starts checks that
+never end, stops them in every way and fails if a process survives.

@@ -19,7 +19,7 @@ Code that can do this:
 
 The first two need an "ffi" entry in "package.blood". If your program has neither and does
 not recurse deeply, the cause may be outside your code: a bug in Blood or its library, or
-the system ending the program, for instance when memory runs out.
+something else on your computer ending the program.
 
 How to find it:
 - Run one test alone with "blood test -k NAME".

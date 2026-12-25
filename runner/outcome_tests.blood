@@ -119,11 +119,31 @@ test "every common trap code has a meaning, and others stay bare" {
     for code in [
         "integer_overflow", "bounds_check", "division_by_zero", "utf8_boundary", "requires_violation",
         "ensures_violation", "heap_budget_exceeded", "buffer_copy_budget_exceeded",
-        "step_budget_exceeded", "shift_out_of_bounds",
+        "step_budget_exceeded", "shift_out_of_bounds", "arena_out_of_memory",
     ] {
         assert explained(code).starts_with("$code: ")
     }
     assert explained("double_free") == "double_free"
+}
+
+test "running into the memory limit says what the limit is" {
+    let json = r#"{"choices":[{"name":"app.a","observation":{"stop":"Failed","detail":"blood trap: arena_out_of_memory in app:app.fill at app.blood:5\n"}}],"refusals":[],"exit_code":1}"#
+    let seen = read_json(json, 1, context_for("app", ""))
+    assert seen.kind == .Trap
+    assert seen.key == "arena_out_of_memory"
+    assert seen.text.contains("\narena_out_of_memory: the code asked for more memory than a check may use, 2 GB\n")
+    assert seen.text.contains("app.blood:5")
+}
+
+test "a test the system ended is reported like one that ran too long" {
+    for signal in ["9", "24"] {
+        let json = "{\"choices\":[{\"name\":\"s.a\",\"observation\":{\"stop\":\"Crash\",\"detail\":\"signal $signal: killed\"}}],\"refusals\":[],\"exit_code\":1}"
+        let seen = read_json(json, 1, context_for("s", ""))
+        assert seen.kind == .Timeout
+        assert seen.code == ""
+        assert seen.key == "timeout"
+        assert seen.text == "test \"a\" was stopped by the system (signal $signal), because it used too much processor time or memory.\nA loop may never end: check that every loop moves towards its exit."
+    }
 }
 
 test "a test that never ends is reported as a loop" {

@@ -42,9 +42,13 @@ priv fn end_run(mut r: Runs, job: u64, problem: str) -> Vec<str> {
     ready
 }
 
-priv fn run_work(c: learn.course.Course, work: Vec<Work>, mut problems: u64)
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio }
-    fails { learn.course.Error } {
+/// Returns the exit status of the signal that stopped the runs, if one did.
+priv fn run_work(
+    c: learn.course.Course,
+    work: Vec<Work>,
+    stops: learn.term.Stops,
+    mut problems: u64,
+) -> Option<u8> needs { std.sys.Host } fails { learn.course.Error } {
     let scratch = c.abs(".learn-blood/verify")
     let lanes: Vec<Lane> = Vec.new_linear<Lane>()
     for _ in 0..std.num.min<u64>(lane_count(), work.len()) {
@@ -52,19 +56,38 @@ priv fn run_work(c: learn.course.Course, work: Vec<Work>, mut problems: u64)
     }
     let runs = new_runs(work.len(), std.sys.Stdio.is_tty(2))
     show_progress(runs)
+    let stopped: Option<u8> = .None
     loop {
-        let busy = false
-        for k in 0..lanes.len() {
-            let taken = std.mem.replace(mut lanes[k], Lane.Free)
-            let after = turn(move taken, k, scratch, work, mut runs, mut problems)
-            if !(after is .Free) { busy = true }
-            release(std.mem.replace(mut lanes[k], move after))
-        }
+        stopped = learn.term.stop_status(stops)
+        if stopped.is_some() { break }
+        let busy = step_lanes(mut lanes, scratch, work, mut runs, mut problems)
         if !busy && (runs.next == work.len() || runs.broken is .Some(_)) { break }
     }
+    // Lanes are still busy only after a signal. The caller then removes all of `scratch`.
     Vec.drain_with<Lane>(move lanes, |move lane: Lane| { release(move lane) })
     if runs.live { erase_progress() }
-    if runs.broken is .Some(text) { fail learn.course.Error { text: text.clone() } }
+    if stopped is .None {
+        if runs.broken is .Some(text) { fail learn.course.Error { text: text.clone() } }
+    }
+    stopped
+}
+
+/// Gives every lane one step. False once they are all free.
+priv fn step_lanes(
+    mut lanes: Vec<Lane>,
+    scratch: str,
+    work: Vec<Work>,
+    mut runs: Runs,
+    mut problems: u64,
+) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
+    let busy = false
+    for k in 0..lanes.len() {
+        let taken = std.mem.replace(mut lanes[k], Lane.Free)
+        let after = turn(move taken, k, scratch, work, mut runs, mut problems)
+        if !(after is .Free) { busy = true }
+        release(std.mem.replace(mut lanes[k], move after))
+    }
+    busy
 }
 
 priv fn report(mut runs: Runs, job: u64, problem: str, mut problems: u64) needs { std.sys.Stdio } {

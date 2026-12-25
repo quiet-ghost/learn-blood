@@ -155,19 +155,47 @@ pub fn quit_requested(t: Term) -> bool needs { std.sys.Host } {
     }
 }
 
-// For the commands that print and exit: the signals that should stop them.
-pub fn watch_stop_signals() -> std.sys.SignalWatcher needs { std.sys.Host } fails { std.sys.IoError } {
-    std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup])?
+// What stops the commands that print and exit: a signal, or their terminal going away.
+pub linear struct Stops {
+    priv watcher: std.sys.SignalWatcher,
+    // Which of stdout and stderr were a terminal at the start. Not stdin: a run whose output goes
+    // to a file may be meant to outlive its window.
+    priv terminals: Vec<i32>,
 }
 
-// The exit status a waiting signal asks for, if one is waiting.
-pub fn stop_status(watcher: std.sys.SignalWatcher) -> Option<u8> needs { std.sys.Host } {
+pub fn watch_stops() -> Stops needs { std.sys.Host } fails { std.sys.IoError } {
+    let watcher = std.sys.Signals.open([
+        std.sys.Signal.Int,
+        std.sys.Signal.Term,
+        std.sys.Signal.Hup,
+        std.sys.Signal.Quit,
+    ])?
+    let terminals: Vec<i32> = []
+    for fd in [1i32, 2] {
+        if std.sys.Stdio.is_tty(fd) { terminals.push(fd) }
+    }
+    Stops { watcher, terminals }
+}
+
+pub fn drop_stops(move stops: Stops) needs { std.sys.Host } {
+    let learn.term.Stops { watcher, terminals: _ } = move stops
+    drop_watcher(move watcher)
+}
+
+// The exit status to stop with, if it is time to stop.
+pub fn stop_status(stops: Stops) -> Option<u8> needs { std.sys.Host } {
     let got: Option<std.sys.Signal> = try {
-        std.sys.Signals.try_recv(watcher)?
+        std.sys.Signals.try_recv(stops.watcher)?
     } catch {
         std.sys.IoError { .. } => .None
     }
-    if got is .Some(signal) { .Some(signal_status(signal)) } else { .None }
+    if got is .Some(signal) { return .Some(signal_status(signal)) }
+    // Closing a window hangs up the program it was opened with. When that is the launcher and not
+    // a shell, nobody passes the signal on. A terminal that is gone is no terminal any more.
+    for fd in stops.terminals {
+        if !std.sys.Stdio.is_tty(fd) { return .Some(signal_status(.Hup)) }
+    }
+    .None
 }
 
 // 128 and the signal's number, as a shell reports it.

@@ -1,0 +1,133 @@
+/// Ends everything a program started. This signals processes on someone's computer, so the
+/// order matters:
+/// 1. SIGSTOP the program and wait until it has stopped. It now starts nothing new, so its list
+///    of children is complete, and it reaps none, so their pids stay theirs.
+/// 2. SIGSTOP its children, wait, and only then look for theirs, level by level. A child is never
+///    stopped before its parent has: a parent halfway through starting it would never stop.
+/// 3. SIGKILL deepest first, so each parent is still there, stopped, holding the pid. Right
+///    before, each is looked at again: still the same process.
+/// 4. Again from 1 until no descendant is left alive. When the time for that runs out, or the
+///    process table can't be read, one last pass kills the whole tree without waiting for
+///    anything to stop.
+/// Nothing is ever matched by name.
+namespace learn.process
+
+priv const POLL_NS: i64 = 1_000_000
+
+/// The whole job may take this long: a process can be stuck in the kernel, and `ps` is slow on
+/// a busy machine.
+priv fn give_up_ns(source: TableSource) -> u64 {
+    match source {
+        .Proc => 1_000_000_000,
+        .Ps => 3_000_000_000,
+    }
+}
+
+priv fn deadline_for(source: TableSource) -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now().saturating_add(give_up_ns(source))
+}
+
+priv fn stop_signal() -> i32 {
+    if std.os.linux() { 19 } else { 17 }
+}
+
+priv fn cont_signal() -> i32 {
+    if std.os.linux() { 18 } else { 19 }
+}
+
+/// Every signal goes through here: never to 0 or 1, never to the runner itself.
+priv fn signal(pid: u32, number: i32) -> bool needs { std.sys.Process } {
+    if pid <= 1 || pid == std.sys.Process.pid() { return false }
+    try {
+        std.sys.Process.kill(pid.to_u64(), number)?
+        true
+    } catch {
+        std.os.Errno { .. } => false
+    }
+}
+
+/// Kills what `root` started. `root` may be left stopped, for the caller to kill: it must be the
+/// runner's own child, not yet reaped, so it is always in the process table.
+priv fn end_descendants(root: u32, mut tables: Tables, deadline: u64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    // Stopped by this code and not yet killed.
+    let ours: Vec<ProcessEntry> = []
+    while std.sys.Clock.now() < deadline {
+        // 1. Stop the program. `freeze` waits for it.
+        if !signal(root, stop_signal()) { return }
+        // 2. Stop everything below it.
+        if !freeze([root], root, mut tables, deadline, mut ours) { break }
+        if ours.len() == 0 { return }
+        // 3. Kill, deepest first.
+        kill_deepest_first(ours, root, mut tables, deadline)
+        // 4. Again from 1, once those are gone.
+        wait_until_dead(ours, root, mut tables, deadline)
+        ours.clear()
+    }
+    // The last pass. The program is told to stop, so it starts no more, but not waited for.
+    let _ = signal(root, stop_signal())
+    add_below([root], root, mut tables, deadline, mut ours)
+    kill_deepest_first(ours, root, mut tables, deadline)
+}
+
+/// Stops everything below `top`, whose processes were just sent SIGSTOP, and adds it to `ours`,
+/// parents before children. `listed` is a process that any whole table shows. False when
+/// something could not be seen: the search is not complete.
+priv fn freeze(top: Vec<u32>, listed: u32, mut tables: Tables, deadline: u64, mut ours: Vec<ProcessEntry>)
+    -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let runner = std.sys.Process.pid()
+    let level: Vec<u32> = top.clone()
+    while level.len() > 0 {
+        // Only the children of a process seen stopped are safe to signal.
+        if !wait_until_stopped(level, listed, mut tables, deadline) { return false }
+        let .Some(table) = read_by(mut tables, listed, deadline) else { return false }
+        level = stop_all(children_of(table, level, runner), tables.source, mut ours)
+    }
+    true
+}
+
+/// For a last pass: the whole tree below `top` as one look shows it, added to what is already
+/// listed, so parents still come first. It is the only way children of a process not known to
+/// have stopped get signalled: better than leaving a loop running.
+priv fn add_below(top: Vec<u32>, listed: u32, mut tables: Tables, deadline: u64, mut ours: Vec<ProcessEntry>)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let .Some(table) = read_by(mut tables, listed, deadline) else { return }
+    let known = pids_of(ours)
+    for entry in tree_below(table, top, std.sys.Process.pid()) {
+        if !known.contains(entry.pid) { ours.push(entry) }
+    }
+}
+
+/// `/proc` is asked about each right before its signal, `ps` about all of them in one look.
+priv fn kill_deepest_first(ours: Vec<ProcessEntry>, listed: u32, mut tables: Tables, deadline: u64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if ours.len() == 0 { return }
+    let table: Option<Vec<ProcessEntry>> = if tables.source is .Ps {
+        read_by(mut tables, listed, deadline)
+    } else {
+        .None
+    }
+    for k in 0..ours.len() {
+        let entry = ours[ours.len() - 1 - k]
+        if is_unchanged(entry, tables.source, table) {
+            let _ = signal(entry.pid, std.sys.SIGKILL)
+        }
+    }
+}
+
+/// Its parent may be another by now, and it is still killed, or it would stay stopped. Without a
+/// table from `ps`, the stopped parent is what holds the pid.
+priv fn is_unchanged(entry: ProcessEntry, source: TableSource, table: Option<Vec<ProcessEntry>>) -> bool
+    needs { std.sys.Fs, std.sys.Process } {
+    match source {
+        .Proc => identity(entry) is .Same,
+        .Ps => {
+            let .Some(rows) = table else { return true }
+            let .Some(now) = entry_in(rows, entry.pid) else { return false }
+            if is_same(.Ps, entry, now) { return true }
+            // A stranger has the number. The SIGSTOP may have hit it: let it go on.
+            let _ = signal(entry.pid, cont_signal())
+            false
+        }
+    }
+}

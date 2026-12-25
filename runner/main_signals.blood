@@ -1,22 +1,22 @@
-// A check for the commands that print and exit, which a signal can stop.
+// A check for the commands that print and exit, which a signal or a closed window can stop.
 namespace learn
 
 priv const SIGNAL_WAIT_NS: u64 = 100_000_000
 
 priv enum Checked { Done(learn.outcome.Outcome), Stopped(u8) }
 
-// Blood leads its own process group, so a signal to the runner doesn't reach it: the runner has
-// to see the signal and stop Blood itself.
+// Blood and the tests it runs are in process groups of their own, so a signal to the runner
+// doesn't reach them: the runner has to see it and stop them itself.
 priv fn check_or_stop(
     c: learn.course.Course,
     i: u64,
     snap: learn.workdir.Snapshot,
-    watcher: std.sys.SignalWatcher,
+    stops: learn.term.Stops,
 ) -> Checked needs { std.sys.Host } fails { learn.course.Error } {
     let job = learn.check.start(c, i, snap)?
     let stopped: Option<u8> = .None
     while true {
-        stopped = learn.term.stop_status(watcher)
+        stopped = learn.term.stop_status(stops)
         if stopped.is_some() { break }
         if learn.check.Job.poll(mut job, SIGNAL_WAIT_NS) { break }
     }

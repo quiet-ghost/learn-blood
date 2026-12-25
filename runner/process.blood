@@ -1,0 +1,199 @@
+/// Programs the runner starts, and how they are ended: together with everything they started.
+/// `blood test` gives each test program a process group of its own, so killing Blood's group
+/// leaves them running, for ever if they loop.
+namespace learn.process
+
+/// Sets the limits, then becomes the program: `exec` keeps the pid, so the child is Blood itself.
+///
+/// A limit is only ever lowered, and one that can't be set (memory on macOS) is skipped.
+///
+/// CPU, 180 s for Blood and for each thing it starts: more than Blood, which uses little over one
+/// core, can spend within the two minutes a run may take, so it never ends an honest compile. It
+/// ends what outlives both the runner and Blood. A test with 19 or more busy threads can also
+/// reach it within its ten seconds, and the learner is told so.
+///
+/// Private writable memory, 2 GiB (in KiB): over twice what Blood was seen to use. It stops an
+/// exercise that fills memory before the machine does. Not with more than 100 processors: Blood
+/// starts a thread for each, Linux counts some 10 MiB apiece, and 2 GiB would be too close.
+///
+/// SIGHUP is ignored because Blood dies of it without ending its tests. The system sends it when
+/// the runner is killed halfway through a stop, along with the SIGCONT that lets Blood go on: it
+/// then ends its tests at their time limit, as it does whenever the runner is gone.
+priv const LIMIT_SCRIPT: str = r#"
+trap '' HUP
+lower() {
+    lb_soft=$(ulimit -S "$1")
+    if [ "$lb_soft" = unlimited ] || [ "$lb_soft" -gt "$2" ]; then
+        ulimit "$1" "$2" 2>/dev/null
+    fi
+}
+lower -t 180
+lb_processors=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || lb_processors=1
+[ "$lb_processors" -gt 100 ] 2>/dev/null || lower -d 2097152
+exec "$@"
+"#
+
+/// A program the runner started, and when it is given up.
+pub linear struct Running {
+    priv child: std.sys.IoChild
+    priv give_up_at: u64
+    /// What was below it at the last good look, and when to look again.
+    priv seen: Vec<ProcessEntry>
+    priv look_at: u64
+}
+
+/// How it ended. Not linear: Blood refuses to match a linear enum outside its namespace.
+pub enum Answer {
+    Ended { output: std.sys.Output }
+    /// No answer to be had. Everything has been stopped.
+    Lost { why: str }
+}
+
+/// Starts `command` with limits on it and on everything it starts. `command.timeout_ns` is how
+/// long it may take, 0 for no deadline. Fails with `.NotFound` when the program isn't on the PATH.
+pub fn start(command: std.sys.Command) -> Running
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    // The shell would start and only then fail to find it.
+    if std.sys.which(command.program, .AllowScripts) is .None {
+        fail std.sys.io(.NotFound, command.program)
+    }
+    let limit: u64 = if command.timeout_ns == 0 { std.u64.MAX } else { command.timeout_ns }
+    let child: std.sys.IoChild = std.sys.spawn_io(limited(command), options())?
+    let give_up_at = std.sys.Clock.now().saturating_add(limit)
+    Running { child, give_up_at, seen: [], look_at: 0 }
+}
+
+/// `command` run by the shell that sets the limits. std gets no time budget: it would kill
+/// Blood's group before the runner heard of it, and by then the test programs can't be found.
+priv fn limited(command: std.sys.Command) -> std.sys.Command {
+    let args: Vec<str> = ["-c", LIMIT_SCRIPT.clone(), "sh", command.program.clone()]
+    for arg in command.args {
+        args.push(arg.clone())
+    }
+    let shell = std.sys.command("/bin/sh")
+    shell.args = args
+    shell.cwd = command.cwd.clone()
+    shell.env = command.env.clone()
+    shell
+}
+
+/// The program leads its own process group, so the terminal's Ctrl-C reaches only the runner.
+priv fn options() -> std.sys.SpawnOptions {
+    std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        own_group: true,
+        reset_sigpipe: true,
+    }
+}
+
+/// Gives it up to `wait_ns` more. Answers the program while it still runs, else `.None` with
+/// `answer` set.
+pub fn wait(move running: Running, wait_ns: u64, mut answer: Option<Answer>) -> Option<Running>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    wait_from(move running, wait_ns, mut answer, native_source())
+}
+
+priv fn wait_from(move running: Running, wait_ns: u64, mut answer: Option<Answer>, source: TableSource)
+    -> Option<Running> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let learn.process.Running { child, give_up_at, seen, look_at } = move running
+    let program: std.sys.IoChild = move child
+    let now = std.sys.Clock.now()
+    let due = now >= look_at
+    // Looked before the wait: if it still runs after that, it ran during the whole look.
+    let fresh: Option<Vec<ProcessEntry>> = if due {
+        look_below(std.sys.IoChild.pid(program), source)
+    } else {
+        .None
+    }
+    let next_look = if due { now.saturating_add(look_every_ns(source)) } else { look_at }
+    // Never past the deadline, nor past the next look.
+    let slice = std.num.min<u64>(wait_ns, std.u64.saturating_sub(give_up_at, now))
+    let exited: Option<std.sys.Exit> = try {
+        program.wait_within(std.num.min<u64>(slice, look_every_ns(source)))?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let why: str = "Lost track of `blood`: ${kind.message()}."
+            return lose(move program, seen, source, why, mut answer)
+        }
+    }
+    let .Some(exit) = exited else {
+        if std.sys.Clock.now() >= give_up_at {
+            let why: str = "Blood did not answer within two minutes, so it was stopped."
+            return lose(move program, seen, source, why, mut answer)
+        }
+        let known = newer(move seen, move fresh)
+        return .Some(Running { child: program, give_up_at, seen: known, look_at: next_look })
+    }
+    if died_by_itself(exit) {
+        // What this look saw too: each is checked by pid and start time before any signal.
+        if fresh is .Some(found) {
+            for entry in found {
+                seen.push(entry)
+            }
+        }
+        let tables = Tables { source }
+        // Before `close`: an orphan may hold Blood's output open.
+        end_orphans(seen, mut tables, deadline_for(source))
+    }
+    answer = .Some(said(move program))
+    .None
+}
+
+/// The last good look.
+priv fn newer(move last: Vec<ProcessEntry>, move fresh: Option<Vec<ProcessEntry>>) -> Vec<ProcessEntry> {
+    match move fresh {
+        .Some(found) => found,
+        .None => last,
+    }
+}
+
+/// Stops everything and says why there is no answer.
+priv fn lose(
+    move program: std.sys.IoChild,
+    seen: Vec<ProcessEntry>,
+    source: TableSource,
+    why: str,
+    mut answer: Option<Answer>,
+) -> Option<Running> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let tables = Tables { source }
+    end_program(move program, seen, mut tables, deadline_for(source))
+    answer = .Some(.Lost { why: why.clone() })
+    .None
+}
+
+/// What a program that has ended printed.
+priv fn said(move program: std.sys.IoChild) -> Answer needs { std.sys.Process } {
+    let output: std.sys.Output = try {
+        std.sys.IoChild.close(move program)?
+    } catch {
+        std.sys.IoError { kind, .. } => return .Lost { why: "Could not read what Blood said: ${kind.message()}." }
+    }
+    .Ended { output }
+}
+
+/// Ends the program and everything it started, children in process groups of their own included.
+/// They are gone when this returns.
+pub fn stop(move running: Running) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let tables = Tables { source: native_source() }
+    stop_from(move running, mut tables, deadline_for(native_source()))
+}
+
+priv fn stop_from(move running: Running, mut tables: Tables, deadline: u64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let learn.process.Running { child, give_up_at: _, seen, look_at: _ } = move running
+    end_program(move child, seen, mut tables, deadline)
+}
+
+/// The descendants go first, while the program is still there to be asked about them.
+priv fn end_program(move child: std.sys.IoChild, seen: Vec<ProcessEntry>, mut tables: Tables, deadline: u64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    // 0 once it was reaped: its old number may be another process's by now.
+    let pid = std.sys.IoChild.pid(child)
+    if pid != 0 { end_descendants(pid, mut tables, deadline) }
+    // Had it died by itself unnoticed, what it left is no longer below it.
+    end_orphans(seen, mut tables, deadline)
+    // Kills and reaps the program itself, and what is left of its own group.
+    std.sys.IoChild.abort(move child)
+}
